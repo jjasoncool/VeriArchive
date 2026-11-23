@@ -622,9 +622,11 @@ How to read the report:
 
 - **The first line**: "Cross-check: IDENTICAL", "Cross-check: IDENTICAL_WITH_WARNINGS" or "Cross-check: DIFFERENT".
 - **The lines A and B**: which archive each is, which of its revisions is cross-checked, and when that revision was recorded: by a registration, by a relocation or by adding chunk hashes.
-- **Entries** and **Differences**: how many entries each side has, how many of them are the same, and how many differences there are of each kind.
+- **Entries** and **Differences**: how many entries each side has, how many of them are the same, and how many differences there are of each kind. Where the result is IDENTICAL_WITH_WARNINGS, they are "Not proven the same": none of them differs, but their content could not be compared.
 - Below them, every entry that differs is listed: "Only in A", "Only in B" or "Differs" (see "Reading the cross-check" below).
 - **The last FULL verification of each**: its result, how long ago and when it ended, and OVERDUE where it is; where the last FULL verification is of an earlier revision, that the revision cross-checked has none yet. This is as Archives listed it when the cross-check started. Where the result is IDENTICAL, a last line says whether both media held this content at last FULL verifications that are not overdue, or which archives a FULL verification would still have to show it of (see "What the cross-check proves" below).
+
+**Saving the report as a file**: once the cross-check has a result, the job's Details have "Save report...", which closes the Details and saves the report as one HTML file (proposed as "ARCH-0001 and ARCH-0002 cross-check report 2026-11-19 IDENTICAL.html"). It says what the report above says and **lists every difference** (the report in the window lists at most 2 000 and counts the rest), in the style of the verification report, and can be opened in a browser, printed or mailed. A cross-check is not recorded in the repository, so this file is its only record; once the ended jobs are cleared or the window is closed it can no longer be saved, and the cross-check is made again. As a verification report, it cannot be saved into the root of an attached archive. A cross-check that was stopped or could not run has no report to save.
 
 Choosing the same archive twice is refused, in the dialog.
 
