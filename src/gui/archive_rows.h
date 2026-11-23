@@ -64,16 +64,20 @@ struct ArchiveRow {
     std::string label;          // display_label: with the start of its uuid where the label is shared (R-88)
     std::string volume_label;   // of its current revision's carrier; empty without a manifest to read it from
     // The device model and the capacity of that carrier, and "Last FULL
-    // verify 3 days ago" once there is one, joined by " · ".
+    // verify 3 days ago" once there is one, or "Registered 3 days ago" for a
+    // registered archive without a verification (decision 0054), joined by
+    // " · ".
     std::string subtitle;
     // The status dot: Error for a last verification that FAILED, a device
     // alert, or a manifest that cannot be used; Warning for a last FULL
     // verification that PASSED_WITH_WARNINGS, or OVERDUE; Neutral for an
-    // archive never verified; Success otherwise.
+    // archive without a verification; Success otherwise.
     Tone tone = Tone::Neutral;
     // The result of the last FULL verification; of the last verification of
-    // another mode, with its mode, where there is no FULL one; or "Never
-    // verified".
+    // another mode, with its mode, where there is no FULL one; "Registered,
+    // not verified yet" for a registered archive without any (decision
+    // 0054); or "Never verified" (retired, or its first registration not
+    // finished).
     Pill result;
     // Beside the result, each that holds: OVERDUE (Warning), the device
     // alerts of the last verification (app::alert_marks, Error), and the
@@ -100,7 +104,7 @@ enum class ArchiveFilter {
     All,
     PassedInTime,       // its last FULL verification passed (with or without warnings), not OVERDUE, no device alert
     Overdue,            // OVERDUE (R-105)
-    NeverFullVerified,  // no FULL verification has reached a result
+    NeverFullVerified,  // no FULL verification has reached a result: "Not FULL verified yet" (decision 0054)
     LastFailed,         // the result its row shows FAILED
     DeviceAlert,        // its last verification gave a device alert (decision 0044)
 };
@@ -119,8 +123,10 @@ struct OverviewTile {
 std::vector<OverviewTile> overview_tiles(const app::Text& text, const std::vector<ArchiveStatus>& statuses);
 
 // The overview's heading: how many archives there are, and how many need
-// attention: OVERDUE, never FULL verified, last FAILED, with a device alert,
-// or with a manifest that cannot be used (decision 0028); none retired.
+// attention: OVERDUE, last FAILED, with a device alert, or with a manifest
+// that cannot be used (decision 0028); none retired. An archive without a
+// FULL verification needs none until it is OVERDUE, which counts from its
+// registration (decision 0054).
 // "6 archives, 3 need attention"; "6 archives, none needs attention".
 std::string overview_heading(const app::Text& text, const std::vector<ArchiveStatus>& statuses);
 
@@ -132,7 +138,8 @@ std::string overview_line(const app::Text& text, const std::vector<ArchiveStatus
     std::optional<std::size_t> attached, std::chrono::sys_seconds now);
 
 // Whether a FULL verification of the archive is due by its state alone:
-// never FULL verified, OVERDUE, or its last result FAILED; never for a
+// OVERDUE (one without a FULL verification from its registration on,
+// decision 0054), or its last result FAILED; never for a
 // retired archive, one whose first registration has not finished, or one
 // whose manifest cannot be used. "Verify the attached archives that need it"
 // starts one for each such archive that is attached as recorded, has no job
@@ -144,11 +151,14 @@ struct ResultBanner {
     Tone tone = Tone::Neutral;  // of the result in the heading
     // "FULL VERIFY PASSED": the result of the last FULL verification with
     // its mode; of the last verification of another mode where there is no
-    // FULL one; or "Never verified".
+    // FULL one; "Registered, not verified yet" or "Never verified" as the
+    // row's result.
     std::string heading;
     bool overdue = false;       // an OVERDUE pill beside the heading
     // Under it: when the last FULL verification ended, local time with its
-    // offset and how long ago (decision 0017), or that there is none yet; the
+    // offset and how long ago (decision 0017), or that there is none yet; for
+    // a registered archive without a verification, when it was registered,
+    // what the registration did and when it is OVERDUE (decision 0054); the
     // last verification of another mode where it is a later one; each
     // overdue limit that fired; and that the archive is retired.
     std::vector<std::string> lines;

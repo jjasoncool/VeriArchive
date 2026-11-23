@@ -18,7 +18,7 @@ std::string verified_line(const app::Text& text, const std::string& name, std::u
     const VerifiedSide& side, std::chrono::sys_seconds now)
 {
     if (!side.last_full) {
-        return text.format("{}: never FULL verified", name);
+        return text.format("{}: not FULL verified yet", name);
     }
     const auto& run = *side.last_full;
     const auto age = age_words(text, run.finished, now);

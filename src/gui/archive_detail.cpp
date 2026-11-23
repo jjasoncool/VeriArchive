@@ -422,7 +422,7 @@ GtkWidget* runs_group(GuiState& state, const Uuid& archive)
     } else if (runs.empty()) {
         GtkWidget* row = adw_action_row_new();
         adw_preferences_row_set_use_markup(ADW_PREFERENCES_ROW(row), FALSE);
-        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), text("Never verified.").c_str());
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), text("Not verified yet.").c_str());
         gtk_widget_add_css_class(row, "dim-label");
         adw_preferences_group_add(ADW_PREFERENCES_GROUP(shown), row);
     }

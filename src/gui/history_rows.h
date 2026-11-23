@@ -73,7 +73,7 @@ std::vector<HistoryRow> history_rows(const app::Text& text, const std::vector<Ve
 std::size_t history_count(const std::vector<VerifyRunRecord>& runs, const std::optional<Uuid>& only);
 
 // What History says when it lists no run: of every archive, that none is
-// recorded yet; of one archive, that it was never verified.
+// recorded yet; of one archive, that it is not verified yet.
 std::string no_runs_words(const app::Text& text, const std::optional<Uuid>& only);
 
 // What the check of the chain found, as the page says it (app::chain_words,

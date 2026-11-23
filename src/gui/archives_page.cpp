@@ -6,7 +6,7 @@
 // and a manifest that cannot be used. Above the archives, an overview
 // (decision 0049): how many archives there are and how many need attention,
 // how many are attached and the latest FULL verification; a tile for each
-// standing (passed, OVERDUE, never FULL verified, last FAILED, a device
+// standing (passed, OVERDUE, not FULL verified yet, last FAILED, a device
 // alert), which shows only those archives in the list; Verify the attached
 // archives that need it, Register Archive and Cross-check...; and the way to
 // the unfinished operations that stopped, which Jobs lists (decision 0049;
@@ -928,9 +928,9 @@ void show_overview(GuiState& state)
         names = names.empty() ? label : text.format("{}, {}", names, label);
     }
     gtk_widget_set_tooltip_text(page.verify_needed,
-        labels.empty() ? text("No attached archive is OVERDUE, never FULL verified or last FAILED.").c_str()
-                       : text.format("FULL verify {}: OVERDUE, never FULL verified or last FAILED, and attached; those "
-                                     "on one device one after another", names)
+        labels.empty() ? text("No attached archive is OVERDUE or last FAILED.").c_str()
+                       : text.format("FULL verify {}: OVERDUE or last FAILED, and attached; those on one device one "
+                                     "after another", names)
                              .c_str());
 
     // The way to the unfinished operations that stopped, in Jobs.

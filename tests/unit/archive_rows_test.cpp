@@ -199,14 +199,29 @@ void rows()
     row = archive_row(english, status, IdentityShown::Recorded, now);
     CHECK(row.volume_label == "RECORDED-LABEL" && row.subtitle.starts_with("RECORDED-MODEL · 7.3 TiB · "));
 
-    // Never verified: no age, and a pill that says so.
+    // Registered and not verified yet (decision 0054): a pill that says so,
+    // and when it was registered; a verification that stopped changes
+    // neither. One whose first registration has not finished was never
+    // verified, and gives no age.
     auto never = sample_status();
+    never.archive.created = ago(24h * 3);
     never.last_full.reset();
     never.last_any.reset();
     never.last_run.reset();
     row = archive_row(chinese, never, IdentityShown::Sample, now);
-    CHECK((row.result == Pill{"從未驗證", Tone::Neutral}) && row.tone == Tone::Neutral);
-    CHECK(row.subtitle == "SAMPLE-DEVICE・1.0 TiB");
+    CHECK((row.result == Pill{"已註冊，尚未驗證", Tone::Neutral}) && row.tone == Tone::Neutral);
+    CHECK(row.subtitle == "SAMPLE-DEVICE・1.0 TiB・3 天前註冊");
+    row = archive_row(english, never, IdentityShown::Sample, now);
+    CHECK((row.result == Pill{"Registered, not verified yet", Tone::Neutral}));
+    CHECK(row.subtitle == "SAMPLE-DEVICE · 1.0 TiB · Registered 3 days ago");
+    auto stopped = never;
+    stopped.last_run = sample_run("c0ffee00-0000-4000-9000-000000000009", "INCOMPLETE", 1h);
+    CHECK((archive_row(english, stopped, IdentityShown::Sample, now).result ==
+           Pill{"Registered, not verified yet", Tone::Neutral}));
+    auto unfinished = never;
+    unfinished.archive.status = "REGISTRATION_INCOMPLETE";
+    row = archive_row(chinese, unfinished, IdentityShown::Sample, now);
+    CHECK((row.result == Pill{"從未驗證", Tone::Neutral}) && row.subtitle == "SAMPLE-DEVICE・1.0 TiB");
 
     // OVERDUE, a device alert of the last run (an interrupted one too) and a
     // retired archive each add their mark; the alert makes the dot red.
@@ -297,6 +312,42 @@ void banners()
     banner = result_banner(chinese, status, policy, now);
     CHECK(banner.lines.size() == 4 && banner.lines[2] == "逾期：超過 180 天沒有完整驗證" &&
           banner.lines[3] == "逾期：超過 1 天沒有任何模式的驗證");
+
+    // Registered and not verified yet (decision 0054): when it was
+    // registered, what the registration did and when it is OVERDUE.
+    status = sample_status();
+    status.archive.created = ago(24h * 3);
+    status.last_full.reset();
+    status.last_any.reset();
+    status.last_run.reset();
+    banner = result_banner(english, status, policy, now);
+    CHECK(banner.heading == "Registered, not verified yet" && banner.tone == Tone::Neutral && !banner.overdue);
+    CHECK(banner.lines.size() == 2 &&
+          banner.lines[0] == "Registered: 3 days ago, " + va::app::local_time(status.archive.created, english));
+    CHECK(banner.lines.size() == 2 && banner.lines[1].starts_with("The registration read the content and recorded it as the baseline.") &&
+          banner.lines[1].ends_with("OVERDUE once 1 day has passed since the registration without one."));
+    // The shorter of the two limits, which fires first.
+    auto later = policy;
+    later.any_verify_max_age_days = 365;
+    banner = result_banner(chinese, status, later, now);
+    CHECK(banner.heading == "已註冊，尚未驗證" && banner.lines.size() == 2 &&
+          banner.lines[1].ends_with("註冊後超過 180 天沒有驗證，封存才會列為逾期。"));
+    // A verification that stopped reached no result: the same banner.
+    auto stopped = status;
+    stopped.last_run = sample_run("c0ffee00-0000-4000-9000-00000000000a", "INCOMPLETE", 1h);
+    banner = result_banner(english, stopped, policy, now);
+    CHECK(banner.heading == "Registered, not verified yet" && banner.tone == Tone::Neutral && banner.lines.size() == 2 &&
+          banner.lines[0].starts_with("Registered: 3 days ago, "));
+    // One whose first registration has not finished has no baseline yet:
+    // never verified, with no word of its registration or of when it is
+    // OVERDUE.
+    auto unfinished = status;
+    unfinished.archive.status = "REGISTRATION_INCOMPLETE";
+    banner = result_banner(chinese, unfinished, policy, now);
+    CHECK(banner.heading == "從未驗證" && !banner.lines.empty());
+    for (const auto& line : banner.lines) {
+        CHECK(!line.starts_with("註冊時間：") && !line.contains("才會列為逾期"));
+    }
 
     // Never verified, and retired.
     status = sample_status();
@@ -574,6 +625,7 @@ void overview()
     overdue.full_overdue = true;
     auto never = sample_status();
     never.archive.label = "ARCH-SAMPLE-3";
+    never.archive.created = ago(24h * 3);
     never.last_full.reset();
     never.last_any.reset();
     never.last_run.reset();
@@ -609,12 +661,15 @@ void overview()
         words.push_back(tile.words);
     }
     CHECK((counts == std::vector<std::size_t>{6, 1, 1, 1, 1, 1}));
-    CHECK((words == std::vector<std::string>{"All", "Passed, not overdue", "OVERDUE", "Never FULL verified",
+    CHECK((words == std::vector<std::string>{"All", "Passed, not overdue", "OVERDUE", "Not FULL verified yet",
                         "Last result FAILED", "Device alert"}));
     CHECK(va::gui::overview_tiles(chinese, all)[1].words == "通過且未逾期");
+    CHECK(va::gui::overview_tiles(chinese, all)[3].words == "尚未完整驗證");
 
-    CHECK(va::gui::overview_heading(english, all) == "6 archives, 4 need attention");
-    CHECK(va::gui::overview_heading(chinese, all) == "6 個封存，其中 4 個需要處理");
+    // Decision 0054: the one registered and not verified yet needs none.
+    CHECK(va::gui::overview_heading(english, all) == "6 archives, 3 need attention");
+    CHECK(va::gui::overview_heading(chinese, all) == "6 個封存，其中 3 個需要處理");
+    CHECK(va::gui::overview_heading(english, {passed, never}) == "2 archives, none needs attention");
     CHECK(va::gui::overview_heading(english, {passed}) == "1 archive, none needs attention");
     CHECK(va::gui::overview_heading(english, {passed, failed}) == "2 archives, 1 needs attention");
 
@@ -624,11 +679,16 @@ void overview()
     CHECK(va::gui::overview_line(chinese, all, std::nullopt, now) == "上次完整驗證：ARCH-SAMPLE-4，2 小時前");
     CHECK(va::gui::overview_line(english, {never}, 0, now) == "0 attached · No FULL verification yet");
 
-    // FULL verify is due for an archive OVERDUE, never FULL verified or last
-    // FAILED; not for one that passed in time, one with a device alert alone,
-    // nor a retired one.
+    // FULL verify is due for an archive OVERDUE or last FAILED; not for one
+    // that passed in time, one with a device alert alone, nor a retired one.
+    // One registered and not verified yet is due once it is OVERDUE, which
+    // counts from its registration (decision 0054).
     CHECK(!va::gui::needs_full_verify(passed) && !va::gui::needs_full_verify(alerted));
-    CHECK(va::gui::needs_full_verify(overdue) && va::gui::needs_full_verify(never) && va::gui::needs_full_verify(failed));
+    CHECK(va::gui::needs_full_verify(overdue) && !va::gui::needs_full_verify(never) && va::gui::needs_full_verify(failed));
+    auto never_overdue = never;
+    never_overdue.full_overdue = true;
+    CHECK(va::gui::needs_full_verify(never_overdue));
+    CHECK(va::gui::overview_heading(english, {passed, never_overdue}) == "2 archives, 1 needs attention");
     CHECK(!va::gui::needs_full_verify(retired));
     auto incomplete = never;
     incomplete.archive.status = "REGISTRATION_INCOMPLETE";

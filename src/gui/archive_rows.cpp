@@ -57,6 +57,14 @@ std::string result_words(const app::Text& text, const VerifyRunRecord& run)
     return run.mode == "FULL" ? text(run.result) : result_with_mode(text, run);
 }
 
+// Whether the archive is registered and no verification of it has reached a
+// result (decision 0054): its registration read its content and recorded it
+// as the baseline, which is where it stands until a verification.
+bool registered_not_verified(const ArchiveStatus& status)
+{
+    return status.archive.status == "REGISTERED" && !status.last_full && !status.last_any;
+}
+
 } // namespace
 
 const char* tone_class(Tone tone)
@@ -127,11 +135,18 @@ ArchiveRow archive_row(const app::Text& text, const ArchiveStatus& status, Ident
     }
     if (status.last_full) {
         parts.push_back(text.format("Last FULL verify {}", age_words(text, status.last_full->finished, now)));
+    } else if (registered_not_verified(status)) {
+        // Decision 0054: when it was registered, which its limits count from.
+        if (const auto age = age_words(text, status.archive.created, now); !age.empty()) {
+            parts.push_back(text.format("Registered {}", age));
+        }
     }
     row.subtitle = joined(text, parts);
 
     const auto& run = shown_run(status);
-    row.result = run ? Pill{result_words(text, *run), result_tone(run->result)} : Pill{text("Never verified")};
+    row.result = run                               ? Pill{result_words(text, *run), result_tone(run->result)}
+                 : registered_not_verified(status) ? Pill{text("Registered, not verified yet")}
+                                                   : Pill{text("Never verified")};
     const bool overdue = status.full_overdue || status.any_overdue;
     if (overdue) {
         row.marks.push_back({text("OVERDUE"), Tone::Warning});
@@ -232,7 +247,7 @@ std::vector<OverviewTile> overview_tiles(const app::Text& text, const std::vecto
         {ArchiveFilter::All, text("All"), 0, Tone::Neutral},
         {ArchiveFilter::PassedInTime, text("Passed, not overdue"), 0, Tone::Success},
         {ArchiveFilter::Overdue, text("OVERDUE"), 0, Tone::Warning},
-        {ArchiveFilter::NeverFullVerified, text("Never FULL verified"), 0, Tone::Neutral},
+        {ArchiveFilter::NeverFullVerified, text("Not FULL verified yet"), 0, Tone::Neutral},
         {ArchiveFilter::LastFailed, text("Last result FAILED"), 0, Tone::Error},
         {ArchiveFilter::DeviceAlert, text("Device alert"), 0, Tone::Error},
     };
@@ -249,9 +264,10 @@ std::string overview_heading(const app::Text& text, const std::vector<ArchiveSta
         if (!expected_to_verify(status)) {
             return false;
         }
+        // Decision 0054: not one that has no FULL verification yet, until it
+        // is OVERDUE, which counts from its registration.
         return manifest_problem(status) || in_filter(status, ArchiveFilter::Overdue) ||
-               in_filter(status, ArchiveFilter::NeverFullVerified) || in_filter(status, ArchiveFilter::LastFailed) ||
-               in_filter(status, ArchiveFilter::DeviceAlert);
+               in_filter(status, ArchiveFilter::LastFailed) || in_filter(status, ArchiveFilter::DeviceAlert);
     });
     const auto archives = app::count_of(text, statuses.size(), app::Counted::Archive);
     if (attention == 0) {
@@ -288,8 +304,7 @@ bool needs_full_verify(const ArchiveStatus& status)
     if (!expected_to_verify(status) || status.unusable_manifest) {
         return false;
     }
-    return in_filter(status, ArchiveFilter::NeverFullVerified) || in_filter(status, ArchiveFilter::Overdue) ||
-           in_filter(status, ArchiveFilter::LastFailed);
+    return in_filter(status, ArchiveFilter::Overdue) || in_filter(status, ArchiveFilter::LastFailed);
 }
 
 ResultBanner result_banner(const app::Text& text, const ArchiveStatus& status, const Policy& policy,
@@ -301,9 +316,26 @@ ResultBanner result_banner(const app::Text& text, const ArchiveStatus& status, c
         banner.heading = result_with_mode(text, *run);
         banner.tone = result_tone(run->result);
     } else {
-        banner.heading = text("Never verified");
+        banner.heading = registered_not_verified(status) ? text("Registered, not verified yet") : text("Never verified");
     }
-    if (status.last_full) {
+    if (registered_not_verified(status)) {
+        // Decision 0054: what the registration did, and when the archive is
+        // OVERDUE, which both limits count from its registration (R-105):
+        // the shorter fires first.
+        if (const auto age = age_words(text, status.archive.created, now); !age.empty()) {
+            banner.lines.push_back(
+                text.format("Registered: {}, {}", age, app::local_time(status.archive.created, text)));
+        }
+        const auto days = std::min(policy.full_verify_max_age_days, policy.any_verify_max_age_days);
+        banner.lines.push_back(
+            days == 1 ? text("The registration read the content and recorded it as the baseline. A verification "
+                             "later tells whether the media still holds it; the archive is OVERDUE once 1 day has "
+                             "passed since the registration without one.")
+                      : text.format("The registration read the content and recorded it as the baseline. A "
+                                    "verification later tells whether the media still holds it; the archive is "
+                                    "OVERDUE once {} days have passed since the registration without one.",
+                            days));
+    } else if (status.last_full) {
         const auto& full = *status.last_full;
         // How long ago first, which the operator looks for, then when
         // (decision 0049).

@@ -91,7 +91,7 @@ std::vector<HistoryRow> history_rows(const app::Text& text, const std::vector<Ve
 
 std::string no_runs_words(const app::Text& text, const std::optional<Uuid>& only)
 {
-    return only ? text("Never verified.") : text("No verification is recorded yet.");
+    return only ? text("Not verified yet.") : text("No verification is recorded yet.");
 }
 
 ChainShown chain_words(const app::Text& text, const std::expected<HistoryCheck, IoError>& check,

@@ -127,7 +127,9 @@ void the_report_lists_at_most_its_differences()
     CHECK(report.contains("Differences: 2500  Only in A 2500\n"));
     CHECK(report.contains("Only in A  sample/file-1999.dat\n") && !report.contains("sample/file-2000.dat"));
     CHECK(report.contains("... and 500 more differences, not listed here\n"));
-    CHECK(report.contains("\nA: never FULL verified\nB: never FULL verified\n"));
+    CHECK(report.contains("\nA: not FULL verified yet\nB: not FULL verified yet\n"));
+    CHECK(va::gui::comparison_report(Text(Language::TraditionalChinese), shown, {}, {}, now)
+              .contains("\nA：尚未完整驗證\nB：尚未完整驗證\n"));
     // Different contents: no word on what the media hold.
     CHECK(!report.contains("To show that the media hold this content"));
     CHECK(report.contains("A cross-check compares what each registration read; it reads no media."));
@@ -200,7 +202,7 @@ void the_report_says_what_the_media_held()
     report = va::gui::comparison_report(english, shown, failed_a, b, now);
     CHECK(report.contains("To show that the media hold this content, FULL verify ARCH-SAMPLE-1.\n"));
     report = va::gui::comparison_report(english, shown, a, {}, now);
-    CHECK(report.contains("\nB: never FULL verified\n"));
+    CHECK(report.contains("\nB: not FULL verified yet\n"));
     CHECK(report.contains("To show that the media hold this content, FULL verify ARCH-SAMPLE-3.\n"));
 }
 

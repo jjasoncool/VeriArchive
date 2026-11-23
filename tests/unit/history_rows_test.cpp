@@ -145,7 +145,7 @@ void rows()
           shown[0].marks.size() == 1 && shown[0].marks[0].words == "中斷的搬移嘗試");
 
     CHECK(va::gui::no_runs_words(english, std::nullopt) == "No verification is recorded yet.");
-    CHECK(va::gui::no_runs_words(chinese, first_archive) == "從未驗證。");
+    CHECK(va::gui::no_runs_words(chinese, first_archive) == "尚未驗證。");
 }
 
 void chain()

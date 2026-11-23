@@ -723,6 +723,18 @@ constexpr CatalogEntry entries[] = {
     {"Refresh", "重新整理"},
     {"Last FULL verify {}", "上次完整驗證 {}", Match::FormatOnly},
     {"Never verified", "從未驗證"},
+    // A registered archive without a verification (decision 0054).
+    {"Registered, not verified yet", "已註冊，尚未驗證"},
+    {"Registered {}", "{}註冊", Match::FormatOnly},
+    {"Registered: {}, {}", "註冊時間：{}，{}", Match::FormatOnly},
+    {"The registration read the content and recorded it as the baseline. A verification later tells whether the "
+     "media still holds it; the archive is OVERDUE once 1 day has passed since the registration without one.",
+        "註冊時已讀取內容並記為基準。之後進行驗證，就能查出媒體是否仍保有這些內容；註冊後超過 1 天沒有驗證，"
+        "封存才會列為逾期。"},
+    {"The registration read the content and recorded it as the baseline. A verification later tells whether the "
+     "media still holds it; the archive is OVERDUE once {} days have passed since the registration without one.",
+        "註冊時已讀取內容並記為基準。之後進行驗證，就能查出媒體是否仍保有這些內容；註冊後超過 {} 天沒有驗證，"
+        "封存才會列為逾期。"},
     {"No archives yet", "還沒有封存"},
     {"Register a folder or volume: VeriArchive records the fingerprints of each of its files. A FULL verification "
      "later tells whether any of them was modified, corrupted, deleted or added.",
@@ -1013,7 +1025,7 @@ constexpr CatalogEntry entries[] = {
     // above the list of Archives (decision 0049), whose tiles filter it.
     {"All", "全部"},
     {"Passed, not overdue", "通過且未逾期"},
-    {"Never FULL verified", "從未完整驗證"},
+    {"Not FULL verified yet", "尚未完整驗證"},
     {"Last result FAILED", "上次失敗"},
     {"Device alert", "裝置警訊"},
     {"{}, none needs attention", "{}，都不需要處理"},
@@ -1025,11 +1037,9 @@ constexpr CatalogEntry entries[] = {
     {"Hide the tiles", "隱藏各狀態的數量"},
     {"No archive is in this group. Choose All to see every archive.", "這一類沒有封存。選「全部」可以看到每個封存。"},
     {"Verify the attached archives that need it ({})", "驗證需要驗證的已連接封存（{}）"},
-    {"No attached archive is OVERDUE, never FULL verified or last FAILED.",
-        "沒有已連接的封存逾期、從未完整驗證或上次失敗。"},
-    {"FULL verify {}: OVERDUE, never FULL verified or last FAILED, and attached; those on one device one after "
-     "another",
-        "完整驗證 {}：它們已連接，而且逾期、從未完整驗證或上次失敗；同一個裝置上的會依序進行"},
+    {"No attached archive is OVERDUE or last FAILED.", "沒有已連接的封存逾期或上次失敗。"},
+    {"FULL verify {}: OVERDUE or last FAILED, and attached; those on one device one after another",
+        "完整驗證 {}：它們已連接，而且逾期或上次失敗；同一個裝置上的會依序進行"},
     {"Started 1 FULL verification: {}", "已開始 1 個完整驗證：{}"},
     {"Started {} FULL verifications: {}", "已開始 {} 個完整驗證：{}"},
     {"1 unfinished operation has stopped: see Jobs", "1 個未完成的作業已停止：前往「工作」"},
@@ -1137,7 +1147,7 @@ constexpr CatalogEntry entries[] = {
         "全部封存的歷程完整：共 {} 次驗證執行，雜湊鏈已驗證。", Match::FormatOnly},
     {"History BROKEN at run {} ({} · {}): {}", "歷程於執行 {}（{}・{}）處斷裂：{}", Match::FormatOnly},
     {"Cannot read the verification history: {}", "無法讀取驗證歷程：{}", Match::FormatOnly},
-    {"Never verified.", "從未驗證。"},
+    {"Not verified yet.", "尚未驗證。"},
     {"No verification is recorded yet.", "還沒有任何驗證紀錄。"},
     {"Stopped at {}%", "停止於 {}%", Match::FormatOnly},
     {"Show {} more runs (of {})", "再顯示 {} 次執行（還有 {} 次）", Match::FormatOnly},
@@ -1733,7 +1743,7 @@ constexpr CatalogEntry entries[] = {
     {"... and {} more difference, not listed here", "……另有 {} 個差異未列於此"},
     {"The last FULL verification of each, which tells whether its media held this content then:",
         "兩邊最近一次的完整驗證，說明各自的媒體當時是否保有這些內容："},
-    {"{}: never FULL verified", "{}：從未完整驗證", Match::FormatOnly},
+    {"{}: not FULL verified yet", "{}：尚未完整驗證", Match::FormatOnly},
     {"{}: {}, {}, {}", "{}：{}，{}，{}", Match::FormatOnly},
     {"{}: no FULL verification of revision {} yet; the last, of revision {}: {}, {}, {}",
         "{}：版次 {} 還沒有完整驗證；最近一次是版次 {} 的：{}，{}，{}"},
