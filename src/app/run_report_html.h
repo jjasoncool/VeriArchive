@@ -103,6 +103,24 @@ std::optional<std::string> report_refusal(
 std::string report_refusal_in_root(
     const Text& text, const std::filesystem::path& folder, const AttachedArchiveRoot& holding);
 
+// What every report file of the program shares (decisions 0048 and 0055):
+// the page around `body`, which is HTML already: UTF-8, the language of
+// `text`, `title` as its title, the program's `version` as its generator, and
+// the one inline style, for the screen in a light and a dark style and for
+// A4 printing. No script; nothing is loaded.
+std::string report_document(const Text& text, std::string_view title, std::string_view version, std::string_view body);
+
+// The name of `tone` in the style's classes ("tone-success", "pill
+// tone-error"): success, warning, error, neutral; and the mark that a banner
+// shows beside a result's words, which say it: never colour alone.
+const char* report_tone_name(Tone tone);
+const char* report_tone_mark(Tone tone);
+
+// `words` as the name of a report file: every character that a file name
+// cannot hold on Windows or Linux as '_', no space or dot at its end, then
+// ".html".
+std::string report_file_name_of(std::string_view words);
+
 // `words` as HTML text or an attribute's value: & < > " ' as references, an
 // invalid UTF-8 sequence and a control character (but tab and line feed) as
 // U+FFFD, which a page cannot show otherwise.

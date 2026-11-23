@@ -3,7 +3,8 @@
 // the copies of A first, the B it starts with, the A=B refusal, the report cut
 // to its listed differences, its words for a difference that take neither
 // archive for the original, each archive's last FULL verification beside it,
-// and the toast. Every archive below is sample data
+// the toast, and the cross-check report as a file (decision 0055). Every
+// archive below is sample data
 // made up for the test (ARCH-SAMPLE-* labels, c0ffee00-... uuids, sample
 // paths); none is of a real archive.
 #include "test_support.h"
@@ -11,6 +12,7 @@
 #include "gui/compare_choices.h"
 
 #include <chrono>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -115,8 +117,8 @@ void the_report_lists_at_most_its_differences()
         comparison.differences.push_back({"sample/file-" + std::to_string(index) + ".dat", "", "Missing", ""});
     }
     comparison.counts = {{"Missing", 2500}};
-    const auto shown = va::gui::shown_comparison(comparison);
-    CHECK(shown.differences == 2500 && shown.comparison.differences.size() == va::gui::listed_differences);
+    const auto& shown = comparison;
+    CHECK(va::gui::listed_differences == 2000);
 
     const Text english;
     const auto report = va::gui::comparison_report(english, shown, {}, {}, now);
@@ -126,7 +128,7 @@ void the_report_lists_at_most_its_differences()
     // Neither archive is taken for the original: an entry only A has.
     CHECK(report.contains("Differences: 2500  Only in A 2500\n"));
     CHECK(report.contains("Only in A  sample/file-1999.dat\n") && !report.contains("sample/file-2000.dat"));
-    CHECK(report.contains("... and 500 more differences, not listed here\n"));
+    CHECK(report.contains("... and 500 more differences, not listed here\nSave report... lists every difference.\n"));
     CHECK(report.contains("\nA: not FULL verified yet\nB: not FULL verified yet\n"));
     CHECK(va::gui::comparison_report(Text(Language::TraditionalChinese), shown, {}, {}, now)
               .contains("\nA：尚未完整驗證\nB：尚未完整驗證\n"));
@@ -169,7 +171,7 @@ void the_report_says_what_the_media_held()
     comparison.entries_b = 6;
     comparison.same = 6;
     comparison.result = "IDENTICAL";
-    const auto shown = va::gui::shown_comparison(comparison);
+    const auto& shown = comparison;
     const Text english;
     const Text chinese(Language::TraditionalChinese);
 
@@ -206,6 +208,114 @@ void the_report_says_what_the_media_held()
     CHECK(report.contains("To show that the media hold this content, FULL verify ARCH-SAMPLE-3.\n"));
 }
 
+// Decision 0055: the report as one HTML file, in the words of the report
+// shown, and the name proposed for it. Sample data.
+void the_report_is_saved_as_a_page()
+{
+    va::ArchiveComparison comparison;
+    comparison.archive_a = original;
+    comparison.archive_b = backup;
+    comparison.label_a = "ARCH-SAMPLE-1";
+    comparison.label_b = "ARCH-SAMPLE-3";
+    comparison.revision_a = 1;
+    comparison.revision_b = 2;
+    comparison.created_a = "2026-11-01T08:00:00Z";
+    comparison.created_b = "2026-11-02T08:00:00Z";
+    comparison.entries_a = 6;
+    comparison.entries_b = 6;
+    comparison.same = 6;
+    comparison.result = "IDENTICAL";
+    const Text english;
+    const Text chinese(Language::TraditionalChinese);
+    const va::app::ReportMade made{"2026-11-06T10:00:00Z", "SAMPLE-PC", "9.9.9"};
+    const va::gui::VerifiedSide a{full_run(1, "PASSED"), false};
+
+    // The same: a whole page in the report's frame, the result in words in a
+    // banner of its tone, both archives, and what the media held.
+    const auto same = comparison;
+    auto page = va::gui::comparison_report_html(english, same, a, {}, made);
+    CHECK(page.starts_with("<!doctype html>\n<html lang=\"en\">") && page.ends_with("</main>\n</body>\n</html>\n"));
+    CHECK(page.contains("<meta name=\"generator\" content=\"VeriArchive 9.9.9\">"));
+    CHECK(page.contains("<title>Cross-check report · ARCH-SAMPLE-1 and ARCH-SAMPLE-3</title>"));
+    CHECK(!page.contains("<script") && !page.contains("http"));
+    CHECK(page.contains("<header class=\"banner tone-success\">") && page.contains("Cross-check: IDENTICAL</h1>"));
+    CHECK(page.contains("<p>A and B hold the same entries, each with the same type and content.</p>"));
+    CHECK(page.contains("<dd class=\"code\">" + original + "</dd>") && page.contains("<dd class=\"code\">" + backup + "</dd>"));
+    CHECK(page.contains("<p class=\"dim\">No differences.</p>") && !page.contains("<table>"));
+    CHECK(page.contains("<p>A: FULL VERIFY PASSED, 4 days ago, ") && page.contains("<p>B: not FULL verified yet</p>"));
+    CHECK(page.contains("To show that the media hold this content, FULL verify ARCH-SAMPLE-3.</p>"));
+    CHECK(page.contains(" on the computer SAMPLE-PC by VeriArchive 9.9.9.</p>"));
+    CHECK(page.contains("A cross-check is not recorded in the repository: this file is the only record of this one"));
+    // The same cross-check and the same time of making give the same bytes.
+    CHECK(page == va::gui::comparison_report_html(english, same, a, {}, made));
+    page = va::gui::comparison_report_html(chinese, same, a, {}, made);
+    CHECK(page.contains("<html lang=\"zh-TW\">") && page.contains("核對完整性：相同</h1>") &&
+          page.contains("<p class=\"kind\">VeriArchive・核對完整性報告</p>"));
+
+    // Different: each difference in a table, every value escaped; every
+    // difference, also beyond what the report shown lists.
+    comparison.result = "DIFFERENT";
+    comparison.same = 4;
+    comparison.differences = {{"sample/<b>&\"one\".dat", "", "Missing", ""}, {"sample/two.dat", "stream", "Modified", ""}};
+    comparison.counts = {{"Missing", 1}, {"Modified", 1}};
+    auto different = comparison;
+    page = va::gui::comparison_report_html(english, different, a, {}, made);
+    CHECK(page.contains("<header class=\"banner tone-error\">") && page.contains("Cross-check: DIFFERENT</h1>"));
+    CHECK(page.contains("<td class=\"code\">sample/&lt;b&gt;&amp;&quot;one&quot;.dat</td>") && !page.contains("<b>"));
+    CHECK(page.contains(">Only in A</span>") && page.contains(">Differs</span>") &&
+          page.contains("<td class=\"code\">sample/two.dat:stream</td>"));
+    // How many of each, each in its pill, parted so that HTML keeps them apart.
+    CHECK(page.contains("<p><span class=\"pill tone-error\">Only in A</span> 1 · "
+                        "<span class=\"pill tone-error\">Differs</span> 1</p>"));
+    // Different contents: no word on what the media hold.
+    CHECK(!page.contains("To show that the media hold this content"));
+    auto many = different;
+    for (int index = 0; index < 2500; ++index) {
+        many.differences.push_back({"sample/file-" + std::to_string(index) + ".dat", "", "New", ""});
+    }
+    page = va::gui::comparison_report_html(english, many, a, {}, made);
+    CHECK(page.contains("<div class=\"value\">2502</div>"));
+    CHECK(page.contains("<td class=\"code\">sample/file-2499.dat</td>") && !page.contains("not listed here"));
+
+    // Entries whose content cannot be compared, IDENTICAL_WITH_WARNINGS: in
+    // the warning tone, as the banner and the verification report have them.
+    auto warned = comparison;
+    warned.result = "IDENTICAL_WITH_WARNINGS";
+    warned.same = 5;
+    warned.differences = {{"sample/unread.dat", "", "Unbaselined", ""}};
+    warned.counts = {{"Unbaselined", 1}};
+    page = va::gui::comparison_report_html(english, warned, a, {}, made);
+    CHECK(page.contains("<header class=\"banner tone-warning\">") &&
+          page.contains("<td><span class=\"pill tone-warning\">Unbaselined</span></td>") &&
+          !page.contains("pill tone-error"));
+    // None of them differs: their count and their list are "Not proven the
+    // same" (decision 0055, point 6), on the page and in the report shown.
+    CHECK(page.contains("<div class=\"name\">Not proven the same</div>") &&
+          page.contains("<h2>Not proven the same</h2>") && !page.contains("<h2>Differences</h2>"));
+    CHECK(va::gui::comparison_report_html(chinese, warned, a, {}, made).contains("<h2>未證明相同</h2>"));
+    CHECK(va::gui::comparison_report(english, warned, a, {}, now).contains("\nNot proven the same: 1  Unbaselined 1\n"));
+    CHECK(va::gui::comparison_report(chinese, warned, a, {}, now).contains("\n未證明相同：1"));
+    CHECK(page.contains("<h2>Differences</h2>") == false &&
+          va::gui::comparison_report_html(english, different, a, {}, made).contains("<h2>Differences</h2>"));
+
+    // The file the job keeps (JobShown::file): that page and that name.
+    const auto file = va::gui::comparison_job_file(std::make_shared<const va::ArchiveComparison>(many), a, {});
+    CHECK(file && file.page(chinese, made) == va::gui::comparison_report_html(chinese, many, a, {}, made));
+    CHECK(file.name(english, made) == va::gui::comparison_report_file_name(english, many, made));
+    CHECK(!va::gui::JobFile{});
+
+    // The name proposed: both labels, the date it is made on and the result.
+    const auto name = va::gui::comparison_report_file_name(english, same, made);
+    CHECK(name.starts_with("ARCH-SAMPLE-1 and ARCH-SAMPLE-3 cross-check report 2026-11-0") &&
+          name.ends_with(" IDENTICAL.html"));
+    CHECK(va::gui::comparison_report_file_name(chinese, different, made).ends_with(" 不同.html"));
+    CHECK(va::gui::comparison_report_file_name(chinese, same, made)
+              .starts_with("ARCH-SAMPLE-1 與 ARCH-SAMPLE-3 核對完整性報告 2026-11-0"));
+    auto slashed = same;
+    slashed.label_a = "ARCH/SAMPLE:1";
+    CHECK(va::gui::comparison_report_file_name(english, slashed, made).starts_with("ARCH_SAMPLE_1 and "));
+}
+
 void toasts_say_the_result()
 {
     const Text english;
@@ -225,6 +335,7 @@ void compare_choices_tests()
     copies_come_first();
     the_same_archive_is_refused();
     the_report_lists_at_most_its_differences();
+    the_report_is_saved_as_a_page();
     differences_take_no_side();
     the_report_says_what_the_media_held();
     toasts_say_the_result();

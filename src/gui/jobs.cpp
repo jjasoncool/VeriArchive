@@ -66,6 +66,7 @@ std::uint64_t Jobs::start(const app::Text& text, JobSpec spec)
                                         shown_as = identity_shown_]() mutable {
             Report report;
             JobTone tone = JobTone::None;
+            JobFile file;
             try {
                 const auto devices = spec.devices ? spec.devices() : std::vector<std::string>{};
                 const bool turn = queue_.take(id, devices, *cancel, [this, id](std::uint64_t ahead) {
@@ -97,9 +98,10 @@ std::uint64_t Jobs::start(const app::Text& text, JobSpec spec)
                             post(id, [alert](JobShown& job) { job.alert = alert; });
                         }
                     };
-                    JobContext context{*cancel, progress, alerts, JobTone::None};
+                    JobContext context{*cancel, progress, alerts, JobTone::None, {}};
                     report = spec.work(context);
                     tone = context.tone;
+                    file = std::move(context.file);
                 }
             } catch (const std::exception& error) {
                 log_failure(std::string("exception in a job: ") + error.what());
@@ -111,7 +113,7 @@ std::uint64_t Jobs::start(const app::Text& text, JobSpec spec)
                 const std::lock_guard lock(targets_mutex_);
                 std::erase_if(targets_, [id](const auto& target) { return target.first == id; });
             }
-            finish(id, std::move(report), tone, std::move(spec.done), text);
+            finish(id, std::move(report), tone, std::move(file), std::move(spec.done), text);
         });
     } catch (...) {
         // No thread could be started (std::system_error): nothing runs.
@@ -236,7 +238,7 @@ void Jobs::post(std::uint64_t job, std::function<void(JobShown&)> change)
         new Change{this, job, std::move(change)});
 }
 
-void Jobs::finish(std::uint64_t job, Report report, JobTone tone,
+void Jobs::finish(std::uint64_t job, Report report, JobTone tone, JobFile file,
     std::function<void(std::uint64_t, const Report&)> done, app::Text text)
 {
     struct Finished {
@@ -244,6 +246,7 @@ void Jobs::finish(std::uint64_t job, Report report, JobTone tone,
         std::uint64_t job;
         Report report;
         JobTone tone;
+        JobFile file;
         std::function<void(std::uint64_t, const Report&)> done;
         app::Text text;
     };
@@ -270,6 +273,7 @@ void Jobs::finish(std::uint64_t job, Report report, JobTone tone,
                     shown->waiting_for = nullptr;
                     shown->report = finished->report;
                     shown->tone = finished->tone;
+                    shown->file = std::move(finished->file);
                 }
                 if (finished->done) {
                     finished->done(finished->job, finished->report);
@@ -283,7 +287,7 @@ void Jobs::finish(std::uint64_t job, Report report, JobTone tone,
             jobs.changed(finished->job);
             return G_SOURCE_REMOVE;
         },
-        new Finished{this, job, std::move(report), tone, std::move(done), std::move(text)});
+        new Finished{this, job, std::move(report), tone, std::move(file), std::move(done), std::move(text)});
 }
 
 } // namespace va::gui

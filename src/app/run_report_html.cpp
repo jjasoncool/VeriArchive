@@ -115,7 +115,9 @@ footer { margin-top: 2.5rem; padding-top: 0.75rem; border-top: 1px solid var(--l
 }
 )css";
 
-const char* tone_name(Tone tone)
+} // namespace
+
+const char* report_tone_name(Tone tone)
 {
     switch (tone) {
     case Tone::Success:
@@ -132,7 +134,7 @@ const char* tone_name(Tone tone)
 
 // A mark beside the words of a tone: the words say it, the mark and the
 // colour only show it at a glance.
-const char* tone_mark(Tone tone)
+const char* report_tone_mark(Tone tone)
 {
     switch (tone) {
     case Tone::Success:
@@ -145,6 +147,36 @@ const char* tone_mark(Tone tone)
         break;
     }
     return "–";  // –
+}
+
+std::string report_document(const Text& text, std::string_view title, std::string_view version, std::string_view body)
+{
+    std::string page = "<!doctype html>\n<html lang=\"";
+    page += html_escaped(language_code(text.language()));
+    page += "\">\n<head>\n<meta charset=\"utf-8\">\n"
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+            "<meta name=\"color-scheme\" content=\"light dark\">\n<meta name=\"generator\" content=\"VeriArchive ";
+    page += html_escaped(version);
+    page += "\">\n<title>";
+    page += html_escaped(title);
+    page += "</title>\n<style>";
+    page += style;
+    page += "</style>\n</head>\n<body>\n<main>\n";
+    page += body;
+    page += "</main>\n</body>\n</html>\n";
+    return page;
+}
+
+namespace {
+
+const char* tone_name(Tone tone)
+{
+    return report_tone_name(tone);
+}
+
+const char* tone_mark(Tone tone)
+{
+    return report_tone_mark(tone);
 }
 
 std::string number(double value)
@@ -565,17 +597,6 @@ std::expected<std::string, std::string> run_report_html(
     }
     const auto page = result_page(text, recorded, shown);
     Html html;
-    html.raw("<!doctype html>\n<html lang=\"");
-    html.words(language_code(text.language()));
-    html.raw("\">\n<head>\n<meta charset=\"utf-8\">\n"
-             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
-             "<meta name=\"color-scheme\" content=\"light dark\">\n<meta name=\"generator\" content=\"VeriArchive ");
-    html.words(facts.made.version);
-    html.raw("\">\n<title>");
-    html.words(text.format("Verification report · {}", page.title));
-    html.raw("</title>\n<style>");
-    html.raw(style);
-    html.raw("</style>\n</head>\n<body>\n<main>\n");
 
     // The banner, as the result page's: the result with its mode, in words.
     html.raw(std::string("<header class=\"banner tone-") + tone_name(page.tone) + "\">\n");
@@ -628,8 +649,7 @@ std::expected<std::string, std::string> run_report_html(
     runs_section(html, text, recorded);
     chain_section(html, text, facts);
     footer(html, text, facts, shown);
-    html.raw("</main>\n</body>\n</html>\n");
-    return html.take();
+    return report_document(text, text.format("Verification report · {}", page.title), facts.made.version, html.take());
 }
 
 std::string report_file_name(const Text& text, const RecordedRun& recorded)
@@ -641,7 +661,11 @@ std::string report_file_name(const Text& text, const RecordedRun& recorded)
         date = std::format("{:04}-{:02}-{:02}", static_cast<int>(day.year()), static_cast<unsigned>(day.month()),
             static_cast<unsigned>(day.day()));
     }
-    const auto words = text.format("{} verification report {} {}", recorded.label, date, text(run.result));
+    return report_file_name_of(text.format("{} verification report {} {}", recorded.label, date, text(run.result)));
+}
+
+std::string report_file_name_of(std::string_view words)
+{
     std::string name;
     for (const char c : utf8_lossy(words)) {
         const auto instead = file_name_safe(c);

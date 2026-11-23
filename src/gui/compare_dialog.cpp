@@ -9,7 +9,8 @@
 // beside each of its Copies) and from the overview of Archives, with A and B
 // chosen; B lists the recorded copies of A first. A and B the same archive is
 // refused in the dialog. Cross-check runs it as a job (decision 0045), whose
-// details show the report, and a toast says its result. (GLOSSARY:
+// details show the report and save it as a file with Save report...
+// (decision 0055), and a toast says its result. (GLOSSARY:
 // Comparison, which the window calls a cross-check, 核對完整性.)
 #include "gui/gui_app.h"
 
@@ -95,10 +96,15 @@ void start_comparison(GuiState& state, const Uuid& reference, const Uuid& copy)
         }
         context.tone = comparison_tone(comparison->result);
         ended->result = comparison->result;
+        // One copy for the report shown, which cuts its list, and the file
+        // saved, which lists every difference (decision 0055): kept whole
+        // until the ended job is cleared.
+        const auto shown = std::make_shared<const ArchiveComparison>(std::move(*comparison));
+        context.file = comparison_job_file(shown, side_a, side_b);
         // Worded when shown: how long ago each FULL verification was, as of then.
-        return [shown = shown_comparison(std::move(*comparison)), side_a, side_b](const app::Text& text) {
+        return [shown, side_a, side_b](const app::Text& text) {
             return comparison_report(
-                text, shown, side_a, side_b, std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
+                text, *shown, side_a, side_b, std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
         };
     };
     job.done = [&state, ended](std::uint64_t id, const Report&) {

@@ -582,6 +582,7 @@ struct GuiState {
         GtkWidget* report = nullptr;
         GtkWidget* stop = nullptr;
         GtkWidget* result = nullptr;       // View result, as on its row
+        GtkWidget* save = nullptr;         // Save report..., where the job ended with one (decision 0055)
     };
     struct {
         JobList page;                      // the Jobs page
@@ -982,6 +983,19 @@ void save_report(GuiState& state, const std::string& run_id, const std::string& 
 // (app::report_refusal). state.report_saved says how it ended.
 void save_report_to(GuiState& state, const std::string& run_id, const std::filesystem::path& file);
 
+// Save report... of the details of the job `job` (decision 0055): where the
+// job ended with a report that can be saved as a file (JobShown::file, a
+// cross-check that reached a result), asks where to save it as save_report
+// does, proposing the name the job gives, and saves it there
+// (save_job_report_to).
+void save_job_report(GuiState& state, std::uint64_t job);
+
+// Makes the page of `report` as of now, in the window's language and with
+// the computer as the views name it, and writes it into `file`, off the
+// window's thread, with the toasts and the refusals of save_report_to: never
+// into the root of an attached archive. state.report_saved says how it ended.
+void save_job_report_to(GuiState& state, const JobFile& report, const std::filesystem::path& file);
+
 // The smoke test's check of the verification report (decision 0048), which
 // no run of the smoke test's empty repository has: makes the report of a
 // fixed run of sample data, made up for the check, as Save report... makes
@@ -991,6 +1005,19 @@ void save_report_to(GuiState& state, const std::string& run_id, const std::files
 // sample-report.html, as Save report... writes a report. Throws where
 // anything is wrong.
 void check_sample_report(GuiState& state);
+
+// The smoke test's check of the cross-check report (decision 0055), which no
+// archive of the smoke test's empty repository has: makes the file of a fixed
+// cross-check of sample data, made up for the check, with more differences
+// than the report shown lists, as its job keeps it (comparison_job_file) and
+// Save report... makes it, in the window's language, and checks that it is a
+// whole page of that language that escapes what it shows and lists every
+// difference, while the report shown lists at most listed_differences; and
+// that one whose entries cannot be compared shows them in the warning tone.
+// Where VERIARCHIVE_GUI_SMOKE_CHART names a folder, writes them into it as
+// sample-cross-check-report.html and sample-cross-check-report-warnings.html,
+// as Save report... writes them. Throws where anything is wrong.
+void check_sample_comparison_report(GuiState& state);
 
 // The smoke test's check of the read speed chart (decision 0044), which no
 // run of the smoke test's empty repository has: draws a fixed chart of sample

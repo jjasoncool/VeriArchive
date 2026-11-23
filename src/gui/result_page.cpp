@@ -10,6 +10,7 @@
 // continues offers Resume, as the details of its archive do.
 #include "gui/gui_app.h"
 
+#include "gui/compare_choices.h"
 #include "gui/off_thread.h"
 #include "gui/run_result.h"
 
@@ -840,16 +841,19 @@ std::filesystem::path report_folder(const GuiState& state)
     return home ? path_from_utf8(home) : std::filesystem::path{};
 }
 
-} // namespace
-
-void save_report(GuiState& state, const std::string& run_id, const std::string& proposed)
+// Asks where to save a report, in a save dialog titled `title` that proposes
+// the name `proposed` in the folder the last report went to (report_folder)
+// and asks before it replaces a file; then calls `chosen` with the file,
+// unless the dialog was cancelled or the window is gone.
+void ask_report_file(GuiState& state, const std::string& title, const std::string& proposed,
+    std::function<void(GuiState&, const std::filesystem::path&)> chosen_file)
 {
     struct Asked {
         GuiState* state;
-        std::string run_id;
+        std::function<void(GuiState&, const std::filesystem::path&)> chosen;
     };
     GtkFileDialog* dialog = gtk_file_dialog_new();
-    gtk_file_dialog_set_title(dialog, state.text("Save the verification report").c_str());
+    gtk_file_dialog_set_title(dialog, title.c_str());
     gtk_file_dialog_set_initial_name(dialog, proposed.c_str());
     if (const auto folder = report_folder(state); !folder.empty()) {
         // GLib's file names are UTF-8 on Windows; on Linux the path's bytes.
@@ -885,10 +889,136 @@ void save_report(GuiState& state, const std::string& run_id, const std::string& 
             }
             const auto file = path_from_utf8(path);
             g_free(path);
-            guarded([&] { save_report_to(state, asked->run_id, file); },
-                [&](const Report& report) { show_message(state, report); });
+            guarded([&] { asked->chosen(state, file); }, [&](const Report& report) { show_message(state, report); });
         },
-        new Asked{&state, run_id});
+        new Asked{&state, std::move(chosen_file)});
+}
+
+// Why a report is not written into the folder of `file`, as the latest read
+// of the attached devices found the archives' roots: said in a message, and
+// kept as how the last report ended. Nothing where it may be written.
+bool refused_in_a_root(GuiState& state, const std::filesystem::path& file)
+{
+    const auto folder = file.parent_path();
+    auto roots = attached_roots(state);
+    if (!app::report_refusal(state.text, folder, roots)) {
+        return false;
+    }
+    const Report refused = [folder, roots = std::move(roots)](const app::Text& text) {
+        return app::report_refusal(text, folder, roots).value_or(std::string{});
+    };
+    state.report_saved = GuiState::ReportSaved{file, refused};
+    show_message(state, refused);
+    return true;
+}
+
+// What the window says once a report was written into `file`, or was not.
+void report_written(GuiState& state, const std::filesystem::path& file, const ReportWritten& written)
+{
+    --state.reports_saving;
+    state.report_saved = GuiState::ReportSaved{file, written.failure};
+    const auto name = path_to_utf8(file.filename());
+    if (written.refused) {
+        show_message(state, written.failure);
+        return;
+    }
+    if (written.failure) {
+        show_toast(state, state.text.format("The report {} was not saved: {}", name, written.failure(state.text)));
+        return;
+    }
+    // Where the save dialog opens next.
+    state.report_folder = file.parent_path();
+    show_toast(state, state.text.format("Saved report: {}", name),
+        ToastAction{state.text("Open"), [file](GuiState& state) { open_report(state, file); }});
+}
+
+// What the report of a job is made of, taken on the main thread (decision
+// 0055): where the repository is, the page, the language, who makes it, and
+// the file to write.
+struct JobReportJob {
+    RepositoryLayout layout;
+    JobFile report;
+    app::Text text;
+    app::ReportMade made;
+    std::filesystem::path file;
+};
+
+ReportWritten make_job_report(const JobReportJob& job)
+{
+    ReportWritten written;
+    // Never into an archive's root, as the folder's volume is now, as
+    // make_report checks it. Only read: a database that went missing is
+    // reported, not created anew.
+    auto store = ArchiveStore::open_read_only(job.layout);
+    if (!store) {
+        written.failure = [message = store.error().message](const app::Text& text) {
+            return text.format("Cannot open the repository: {}", text(message));
+        };
+        return written;
+    }
+    const auto folder = job.file.parent_path();
+    const auto media = platform::make_media_enumerator();
+    const auto repository_files = platform::make_file_system_access();
+    if (const auto holding = app::roots_holding(*store, *repository_files, *media, job.layout, folder);
+        !holding.empty()) {
+        written.failure = [folder, root = holding.front()](const app::Text& text) {
+            return app::report_refusal_in_root(text, folder, root);
+        };
+        written.refused = true;
+        return written;
+    }
+    auto made = job.made;
+    made.at = current_timestamp();
+    const auto writer = platform::make_file_writer();
+    if (auto wrote = write_file_atomically(*writer, job.file, job.report.page(job.text, made)); !wrote) {
+        written.failure = fixed_message(wrote.error().message);
+    }
+    return written;
+}
+
+} // namespace
+
+void save_report(GuiState& state, const std::string& run_id, const std::string& proposed)
+{
+    ask_report_file(state, state.text("Save the verification report"), proposed,
+        [run_id](GuiState& state, const std::filesystem::path& file) { save_report_to(state, run_id, file); });
+}
+
+void save_job_report(GuiState& state, std::uint64_t id)
+{
+    const auto* job = state.jobs.find(id);
+    if (!job || !job->file || !state.window) {
+        return;
+    }
+    // The name proposed carries today's date; the file says when it was written.
+    const app::ReportMade made{current_timestamp(), {}, state.host.app_version};
+    ask_report_file(state, state.text("Save the cross-check report"), job->file.name(state.text, made),
+        [report = job->file](GuiState& state, const std::filesystem::path& file) {
+            save_job_report_to(state, report, file);
+        });
+}
+
+void save_job_report_to(GuiState& state, const JobFile& report, const std::filesystem::path& file)
+{
+    if (!state.session) {
+        show_message(state, fixed_message("Open a repository first (Settings)."));
+        return;
+    }
+    if (refused_in_a_root(state, file)) {
+        return;
+    }
+    JobReportJob job;
+    job.layout = state.session->context.repo;
+    job.report = report;
+    job.text = state.text;
+    // The computer as the views name it: the sample one in the screenshot mode.
+    job.made = {{}, shown_identity(state.identity_shown).shown_host(state.host.host), state.host.app_version};
+    job.file = file;
+    ++state.reports_saving;
+    state.report_saved.reset();
+    read_off_thread<ReportWritten>(
+        state, [job = std::move(job)] { return make_job_report(job); },
+        [file](GuiState& state, ReportWritten& written) { report_written(state, file, written); });
 }
 
 void save_report_to(GuiState& state, const std::string& run_id, const std::filesystem::path& file)
@@ -899,13 +1029,7 @@ void save_report_to(GuiState& state, const std::string& run_id, const std::files
     }
     // Never into an archive's root, as the latest read of the attached
     // devices found them (make_report asks again, of the folder's volume).
-    const auto folder = file.parent_path();
-    if (auto roots = attached_roots(state); app::report_refusal(state.text, folder, roots)) {
-        const Report refused = [folder, roots = std::move(roots)](const app::Text& text) {
-            return app::report_refusal(text, folder, roots).value_or(std::string{});
-        };
-        state.report_saved = GuiState::ReportSaved{file, refused};
-        show_message(state, refused);
+    if (refused_in_a_root(state, file)) {
         return;
     }
     ReportJob job;
@@ -927,23 +1051,7 @@ void save_report_to(GuiState& state, const std::string& run_id, const std::files
     // (an exception of make_report) still names it.
     read_off_thread<ReportWritten>(
         state, [job = std::move(job)] { return make_report(job); },
-        [file](GuiState& state, ReportWritten& written) {
-            --state.reports_saving;
-            state.report_saved = GuiState::ReportSaved{file, written.failure};
-            const auto name = path_to_utf8(file.filename());
-            if (written.refused) {
-                show_message(state, written.failure);
-                return;
-            }
-            if (written.failure) {
-                show_toast(state, state.text.format("The report {} was not saved: {}", name, written.failure(state.text)));
-                return;
-            }
-            // Where the save dialog opens next.
-            state.report_folder = file.parent_path();
-            show_toast(state, state.text.format("Saved report: {}", name),
-                ToastAction{state.text("Open"), [file](GuiState& state) { open_report(state, file); }});
-        });
+        [file](GuiState& state, ReportWritten& written) { report_written(state, file, written); });
 }
 
 void open_result(GuiState& state, ResultsOver over, const std::string& run_id)
@@ -1226,6 +1334,89 @@ void check_sample_report(GuiState& state)
         std::filesystem::create_directories(into, error);
         if (const auto failure = write_report(state.text, facts, shown, into / "sample-report.html")) {
             throw std::runtime_error("cannot write the sample verification report: " + failure(app::Text()));
+        }
+    }
+}
+
+void check_sample_comparison_report(GuiState& state)
+{
+    // Sample data, made up for this check, of no archive or computer
+    // (ARCH-SAMPLE-* labels, c0ffee00-... ids, SAMPLE paths and names): a
+    // cross-check of an archive and its copy that found one more difference
+    // than the report shown lists, the first of a name that holds what HTML
+    // must escape; A FULL verified and PASSED, B never verified.
+    ArchiveComparison comparison;
+    comparison.archive_a = "c0ffee00-0000-4000-8000-0000000000f1";
+    comparison.archive_b = "c0ffee00-0000-4000-8000-0000000000f2";
+    comparison.label_a = "ARCH-SAMPLE-A";
+    comparison.label_b = "ARCH-SAMPLE-B";
+    comparison.revision_a = 1;
+    comparison.revision_b = 1;
+    comparison.created_a = "2026-11-01T08:00:00Z";
+    comparison.created_b = "2026-11-02T08:00:00Z";
+    comparison.differences.push_back({"SAMPLE/<script>alert(1)</script> & \"quotes\".txt", "", "Modified", ""});
+    for (std::size_t index = 0; index < listed_differences; ++index) {
+        comparison.differences.push_back({"SAMPLE/範例-" + std::to_string(index) + ".dat", "", "Missing", ""});
+    }
+    comparison.counts = {{"Missing", listed_differences}, {"Modified", 1}};
+    comparison.entries_a = listed_differences + 101;
+    comparison.entries_b = 101;
+    comparison.same = 100;
+    comparison.result = "DIFFERENT";
+    VerifyRunRecord full;
+    full.run_id = "c0ffee00-0000-4000-9000-0000000000f1";
+    full.archive_uuid = comparison.archive_a;
+    full.revision = 1;
+    full.mode = "FULL";
+    full.started = "2026-11-03T01:00:00Z";
+    full.finished = "2026-11-03T01:20:00Z";
+    full.result = "PASSED";
+    const VerifiedSide a{full, false};
+    const auto last = std::string("SAMPLE/範例-") + std::to_string(listed_differences - 1) + ".dat";
+    // As the job keeps it and Save report... makes it, in the window's language.
+    const auto file = comparison_job_file(std::make_shared<const ArchiveComparison>(comparison), a, {});
+    const app::ReportMade made{"2026-11-04T02:00:00Z", "SAMPLE-HOST", state.host.app_version};
+    const auto html = file.page(state.text, made);
+    const auto lang = std::string("<html lang=\"") + std::string(app::language_code(state.text.language())) + "\">";
+    if (!html.starts_with("<!doctype html>\n") || !html.contains(lang) ||
+        !html.contains(app::html_escaped(state.text.format("Cross-check: {}", state.text("DIFFERENT")))) ||
+        html.contains("<script") || !html.contains("&lt;script&gt;") || !html.contains(app::html_escaped(last)) ||
+        !html.ends_with("</html>\n") || !file.name(state.text, made).ends_with(".html")) {
+        throw std::runtime_error("the sample cross-check report is not the page it should be");
+    }
+    // The report shown cuts its list where the file does not.
+    if (comparison_report(state.text, comparison, a, {}, std::chrono::sys_seconds{}).contains(last)) {
+        throw std::runtime_error("the report shown lists more differences than it should");
+    }
+    // A cross-check of the same sample archives whose only entries listed
+    // cannot be compared (IDENTICAL_WITH_WARNINGS): they are in the warning
+    // tone, as its banner is, none in the error tone.
+    auto warned = comparison;
+    warned.result = "IDENTICAL_WITH_WARNINGS";
+    warned.differences = {{"SAMPLE/無法讀取-1.dat", "", "Unbaselined", ""}, {"SAMPLE/無法讀取-2.dat", "", "Unbaselined", ""}};
+    warned.counts = {{"Unbaselined", 2}};
+    warned.entries_a = 102;
+    warned.entries_b = 102;
+    warned.same = 100;
+    const auto warned_html =
+        comparison_job_file(std::make_shared<const ArchiveComparison>(warned), a, {}).page(state.text, made);
+    if (!warned_html.contains("<header class=\"banner tone-warning\">") ||
+        !warned_html.contains("<span class=\"pill tone-warning\">") || warned_html.contains("pill tone-error") ||
+        !warned_html.contains(app::html_escaped(state.text("Not proven the same")))) {
+        throw std::runtime_error("the sample cross-check report with warnings is not in the warning tone");
+    }
+    // Where VERIARCHIVE_GUI_SMOKE_CHART names a folder, written there as
+    // Save report... writes them, to look at.
+    if (const char* folder = std::getenv("VERIARCHIVE_GUI_SMOKE_CHART"); folder && *folder) {
+        const auto into = path_from_utf8(folder);
+        std::error_code error;
+        std::filesystem::create_directories(into, error);
+        const auto writer = platform::make_file_writer();
+        for (const auto& [name, page] : {std::pair{"sample-cross-check-report.html", &html},
+                 std::pair{"sample-cross-check-report-warnings.html", &warned_html}}) {
+            if (auto wrote = write_file_atomically(*writer, into / name, *page); !wrote) {
+                throw std::runtime_error("cannot write the sample cross-check report: " + wrote.error().message);
+            }
         }
     }
 }

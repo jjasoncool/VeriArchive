@@ -39,6 +39,9 @@ struct JobContext {
     // Set by the work as it returns its report: the tone that the window
     // shows its result in once the job ended (decision 0046).
     JobTone tone = JobTone::None;
+    // Set by the work likewise: its report as a file that Save report... of
+    // the job's details saves (decision 0055); unset, the job has none.
+    JobFile file;
 };
 
 struct JobSpec {
@@ -108,7 +111,7 @@ private:
     void changed(std::uint64_t job) const;
     // Posts `change` to the main thread, where it is made to the job's JobShown.
     void post(std::uint64_t job, std::function<void(JobShown&)> change);
-    void finish(std::uint64_t job, Report report, JobTone tone,
+    void finish(std::uint64_t job, Report report, JobTone tone, JobFile file,
         std::function<void(std::uint64_t, const Report&)> done, app::Text text);
 
     std::uint64_t next_ = 1;

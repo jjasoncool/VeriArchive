@@ -160,6 +160,8 @@ void update_details(GuiState& state, const JobShown& job)
     gtk_widget_set_sensitive(details.stop, !job.stopping);
     show_stop_tooltip(state, details.stop, job);
     gtk_widget_set_visible(details.result, recorded_a_run(state, job));
+    // Decision 0055: the report as a file, where the job ended with one.
+    gtk_widget_set_visible(details.save, job.state == JobState::Ended && static_cast<bool>(job.file));
     set_text(details.report, job.state == JobState::Ended && job.report
                                  ? job.report(text)
                                  : text("The report shows here once the job has ended."));
@@ -753,6 +755,24 @@ void open_job_details(GuiState& state, std::uint64_t id)
     connect_stop(details.stop, state, id);
     details.result = gtk_button_new_with_label(text("View result").c_str());
     connect_view_result(details.result, state, id);
+    details.save = gtk_button_new_with_label(text("Save report...").c_str());
+    connect_job(details.save, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
+        auto* pressed = static_cast<JobButton*>(data);
+        auto& state = *pressed->state;
+        // Copies: closing the details takes this button away. Closed first,
+        // as View result closes them, so that the toast saying how the save
+        // ended, with Open, shows on the window and not under the details.
+        const auto ended = pressed->job;
+        guarded(
+            [&] {
+                if (const auto open = state.jobs_page.details.find(ended); open != state.jobs_page.details.end()) {
+                    adw_dialog_close(ADW_DIALOG(open->second.dialog));
+                }
+                save_job_report(state, ended);
+            },
+            [&](const Report& report) { show_message(state, report); });
+    }),
+        state, id);
     GtkWidget* close = gtk_button_new_with_label(text("Close").c_str());
     gtk_widget_set_hexpand(close, TRUE);
     gtk_widget_set_halign(close, GTK_ALIGN_END);
@@ -760,6 +780,7 @@ void open_job_details(GuiState& state, std::uint64_t id)
     g_signal_connect_swapped(close, "clicked", G_CALLBACK(adw_dialog_close), dialog);
     gtk_box_append(GTK_BOX(buttons), details.stop);
     gtk_box_append(GTK_BOX(buttons), details.result);
+    gtk_box_append(GTK_BOX(buttons), details.save);
     gtk_box_append(GTK_BOX(buttons), close);
     adw_toolbar_view_add_bottom_bar(ADW_TOOLBAR_VIEW(view), buttons);
     adw_dialog_set_child(dialog, view);

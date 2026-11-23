@@ -5,9 +5,11 @@
 //
 // Plain C++ without GTK, so the unit tests can check what is worded from it
 // (job_words.h).
+#include "app/run_report_html.h"
 #include "gui/report.h"
 
 #include <cstdint>
+#include <functional>
 #include <string>
 
 namespace va::gui {
@@ -29,6 +31,17 @@ enum class JobState { Waiting, Running, Ended };
 // nothing of it.
 enum class JobTone { None, Success, Warning, Error, Stopped };
 
+// The report of an ended job as a file, where it has one (decision 0055: a
+// cross-check that reached a result), which Save report... of the job's
+// details saves: the HTML page and the file name proposed, both made when it
+// is saved, in the language in use then and with when, on which computer and
+// by which version it is made.
+struct JobFile {
+    std::function<std::string(const app::Text&, const app::ReportMade&)> page;
+    std::function<std::string(const app::Text&, const app::ReportMade&)> name;
+    explicit operator bool() const { return static_cast<bool>(page); }
+};
+
 struct JobShown {
     std::uint64_t id = 0;
     Report title;
@@ -40,6 +53,7 @@ struct JobShown {
     Report report;                  // once it ended
     JobTone tone = JobTone::None;   // once it ended
     bool keeps_progress = false;    // JobSpec::keeps_progress
+    JobFile file;                   // once it ended: its report as a file, where it has one
 };
 
 } // namespace va::gui
