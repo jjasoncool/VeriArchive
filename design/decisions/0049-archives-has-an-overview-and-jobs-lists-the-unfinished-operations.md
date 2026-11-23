@@ -38,6 +38,7 @@ Rejected alternatives:
 - GLOSSARY: Comparison gives the window's word, Cross-check (核對完整性).
 - The user guides: Archives with its overview, the frozen head and Verify the attached archives that need it; Jobs with the unfinished operations; "Cross-checking archives" in place of "Comparing archives"; every "Unfinished operations in Archives" now in Jobs. The pictures are taken again (`02-archive-list.png`, `04-verify.png`, `06-compare.png`, `08-jobs.png` show the changes).
 - Tests: the overview's filters, tiles, heading and line, which archives need a FULL verification by their state (retired, not yet registered and unusable ones excluded); the cross-check's words for a difference, its report with each archive's last FULL verification (of the revision cross-checked, of an earlier one, OVERDUE, FAILED, none) and what it says of the media; the banner's line, how long ago first; every new text in Chinese; the window's refusals naming Jobs. That Jobs lists the unfinished operations and leaves out those its jobs work on, the tiles filter the list, the head stays in view and the one-click verification starts the archives it names is reviewed and seen in the screenshot tour on sample data, not tested.
+- Amended by decision 0054: an archive registered and not verified yet needs attention for that (point 2), and is among those that Verify the attached archives that need it verifies (point 3), only once it is OVERDUE; the tile is "Not FULL verified yet", and the cross-check's report says "not FULL verified yet" (point 5).
 
 ### Interface terms (decision 0017)
 

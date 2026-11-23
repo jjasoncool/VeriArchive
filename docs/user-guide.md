@@ -284,20 +284,20 @@ The Archives page, or `veriarchive-cli archive list`, shows for each archive:
 
 At the top of Archives is an **overview**:
 
-- Its first line says how many archives there are and how many need attention: OVERDUE, never FULL verified, last FAILED, with a device alert, or with a manifest that cannot be used (none retired). The next says how many are attached now, and which archive was FULL verified last and how long ago.
-- **"Verify the attached archives that need it (N)"** starts a FULL verification of each archive that is OVERDUE, never FULL verified or last FAILED and is attached as recorded; those on one device run one after another. Pointing at the button names them. An archive whose device is seen behind another enclosure (which is asked about first, see "A device moved to another enclosure"), or that has a job or an unfinished operation, is not among them. Beside it are Register Archive, Cross-check... and Refresh.
-- A row of tiles: how many archives are All, "Passed, not overdue", OVERDUE, "Never FULL verified", "Last result FAILED" and "Device alert". **Choosing a tile lists only those archives below**; All lists every archive again. A retired archive counts under All only. The arrow at the right folds the tiles away or shows them; folded, the list shows every archive.
+- Its first line says how many archives there are and how many need attention: OVERDUE, last FAILED, with a device alert, or with a manifest that cannot be used (none retired). An archive that is registered and not verified yet does not need attention for that: its registration read its content and recorded it as the baseline, the limits count from that day, and it needs a verification once it is OVERDUE. The next says how many are attached now, and which archive was FULL verified last and how long ago.
+- **"Verify the attached archives that need it (N)"** starts a FULL verification of each archive that is OVERDUE or last FAILED and is attached as recorded; those on one device run one after another. Pointing at the button names them. An archive whose device is seen behind another enclosure (which is asked about first, see "A device moved to another enclosure"), or that has a job or an unfinished operation, is not among them. Beside it are Register Archive, Cross-check... and Refresh.
+- A row of tiles: how many archives are All, "Passed, not overdue", OVERDUE, "Not FULL verified yet", "Last result FAILED" and "Device alert". **Choosing a tile lists only those archives below**; All lists every archive again. A retired archive counts under All only. The arrow at the right folds the tiles away or shows them; folded, the list shows every archive.
 - Where any unfinished operation has stopped, "N unfinished operations have stopped: see Jobs".
 
 Below the overview, Archives lists the archives, and beside the list shows the details of the archive you choose. Each row of the list is an archive:
 
 | In the row | Meaning |
 |---|---|
-| The dot | the state in its colour: a failure, a device alert or a manifest that cannot be used; warnings or OVERDUE; never verified; or passed |
+| The dot | the state in its colour: a failure, a device alert or a manifest that cannot be used; warnings or OVERDUE; not verified yet (grey); or passed |
 | Label, volume label | the archive's label, and the volume label that its current revision records |
 | The line below | where the archive is attached now: its folder or volume (in the screenshot `D:\va-sample\原始資料`), "Not attached", "The enclosure differs from the one recorded" (see "A device moved to another enclosure"), or "The device differs from the one recorded" (see "Devices") |
-| Model · capacity · Last FULL verify ... ago | the device model and capacity that the archive's current revision records, those of the carrier it was read from (after a relocation, the new carrier), and how long ago the last FULL verify ended |
-| The result | the result of the last FULL verify, PASSED, PASSED_WITH_WARNINGS or FAILED, or "Never verified"; beside it OVERDUE, "⚠ device reports a problem", "⚠ reading slower", RETIRED and REGISTRATION_INCOMPLETE (its first registration has not finished), where they hold |
+| Model · capacity · Last FULL verify ... ago | the device model and capacity that the archive's current revision records, those of the carrier it was read from (after a relocation, the new carrier), and how long ago the last FULL verify ended; for an archive registered and not verified yet, how long ago it was registered |
+| The result | the result of the last FULL verify, PASSED, PASSED_WITH_WARNINGS or FAILED; "Registered, not verified yet" for a registered archive without a verification; "Never verified" for one whose first registration has not finished, or a retired one that was never verified; beside it OVERDUE, "⚠ device reports a problem", "⚠ reading slower", RETIRED and REGISTRATION_INCOMPLETE (its first registration has not finished), where they hold |
 
 The details of the archive show:
 
@@ -673,7 +673,7 @@ If the cross-check cannot run, for example because a manifest in the repository 
 It compares what each registration read, not what their media hold today. For proof that J holds H's content now:
 
 1. The cross-check says IDENTICAL: the two baselines hold the same entries with the same content.
-2. A FULL verify of each archive (`verify --full H:\`, `verify --full J:\`) says PASSED: the media of each still hold its baseline. The window's report lists the last FULL verification of each and says which one is still needed; "Verify the attached archives that need it" in the overview of Archives verifies every attached archive that is OVERDUE, never FULL verified or last FAILED at once.
+2. A FULL verify of each archive (`verify --full H:\`, `verify --full J:\`) says PASSED: the media of each still hold its baseline. The window's report lists the last FULL verification of each and says which one is still needed; "Verify the attached archives that need it" in the overview of Archives verifies every attached archive that is OVERDUE or last FAILED at once, but leaves out an archive registered and not verified yet until it is OVERDUE: verify a new copy with FULL verify in its details.
 
 Devices can still fail later. To prove that both volumes **still** hold that content now, run a FULL verification of each archive regularly (see "Verifying an archive" above).
 
