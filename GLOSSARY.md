@@ -81,7 +81,7 @@ The USB bridge or dock between a device and the computer. The system may report 
 _Avoid_: case, adapter, drive (an enclosure is no device)
 
 **Device's own serial**:
-The serial that a device itself holds, as its label shows it, where its enclosure reports another in its place. Through such an enclosure it is read only with administrator permission, by the device identity reader. Once recorded, with a registration or with the FULL verification that passes after a change of enclosure, it is the archive's confirmed device (已確認的裝置), which tells that device from a sector-by-sector clone when the enclosure changes again. In the interface: 裝置本身的序號.
+The serial that a device itself holds, as its label shows it, where its enclosure reports another in its place. Through such an enclosure it is read only with administrator permission, by the device identity reader; attached directly on SATA, the system reports it. Once recorded, with a registration, with the FULL verification that passes after a change of enclosure or of how the device is attached, or as the serial of a revision read from the device on SATA, it is the archive's confirmed device (已確認的裝置), which tells that device from a sector-by-sector clone however it is attached later: where the program sees it again, it confirms the carrier itself. In the interface: 裝置本身的序號.
 _Avoid_: drive serial, disk serial, hardware serial, real serial (the enclosure's serial is a real one too)
 
 **Device identity reader**:
@@ -89,7 +89,7 @@ The small program of VeriArchive that reads a device's own model, serial and WWN
 _Avoid_: driver (it installs nothing), service (it runs for one read and ends), administrator tool
 
 **Operator confirmation**:
-The operator's word that a carrier seen behind another enclosure holds the archive's device, given without the device's own serial matching the one confirmed before: without reading it, or after reading it where the archive has no confirmed device to compare it with. It is recorded in the history with the FULL verification it starts, whatever that verification's result; a sector-by-sector clone passes that verification too, so it cannot catch a mistaken confirmation. In the interface: 由您確認 (the answer that gives it without a read: 不讀序號，自行確認).
+The operator's word that a carrier seen behind another enclosure, or attached otherwise than recorded, holds the archive's device, given without the device's own serial matching the one confirmed before: without reading it, or after reading it, or comparing the serial the system reports with the label, where the archive has no confirmed device to compare it with. It is recorded in the history with the FULL verification it starts, whatever that verification's result; a sector-by-sector clone passes that verification too, so it cannot catch a mistaken confirmation. In the interface: 由您確認 (the answer that gives it without a read: 不讀序號，自行確認).
 _Avoid_: override, acknowledgement, manual verification (it verifies nothing; the FULL verification it starts does)
 
 **Volume**:

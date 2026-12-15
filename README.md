@@ -239,9 +239,11 @@ indicators. Stop ends a job. Interrupted registrations, verifications and reloca
 resumed or abandoned on the Jobs page.
 
 After a device moves to another USB enclosure, you must confirm that it is the same device before
-a FULL verification, either by reading its own serial or by confirming it yourself. The
-confirmation is recorded in the hash-chained history; the new enclosure is recorded only if
-verification passes (decision 0047).
+a FULL verification, either by reading its own serial or by confirming it yourself. A device
+whose own serial the archive knows is recognised however it is attached: taken out of its
+enclosure and attached on SATA, it is FULL verified with no question (decision 0056). The
+confirmation is recorded in the hash-chained history; the new enclosure or way of attaching is
+recorded only if verification passes (decision 0047).
 
 The GUI runs without administrator privileges. Only when you request the device's own serial
 behind its enclosure, or SMART data from attached devices, does it start the device identity
