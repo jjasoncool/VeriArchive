@@ -165,12 +165,13 @@ std::string capitalised(std::string words)
 
 AttachedRead attached_read(app::AttachedDevices attached, const std::vector<std::optional<std::uint64_t>>& used,
     std::span<const ArchiveCandidate> candidates, bool repository, std::optional<std::string> unread, bool sample,
-    std::vector<VolumeInfo> own)
+    std::vector<VolumeInfo> own, bool attached_otherwise)
 {
     AttachedRead read;
     read.repository = repository;
     read.unread = std::move(unread);
     read.sample = sample;
+    read.attached_otherwise = sample && attached_otherwise;
     for (std::size_t index = 0; index < attached.volumes.size(); ++index) {
         read.volumes.push_back({std::move(attached.volumes[index]), index < used.size() ? used[index] : std::nullopt});
     }
@@ -196,6 +197,11 @@ AttachedRead attached_read(app::AttachedDevices attached, const std::vector<std:
         // as it is: SAMPLE DATA but for its mount point. Its device is not
         // asked for its health, nor is the space in use on it read.
         auto shown = displayed_identity(own[index], IdentityShown::Sample);
+        // Decision 0056: on the sample device attached otherwise, SAMPLE
+        // DATA too, in the pictures of a device attached otherwise.
+        if (read.attached_otherwise) {
+            shown.devices = {sample_attached_otherwise_device()};
+        }
         for (auto& device : shown.devices) {
             device.health = DeviceHealth{HealthStatus::Healthy, {}};
         }
@@ -218,6 +224,85 @@ const ArchiveAttachment* attachment_of(const AttachedRead& read, const Uuid& arc
 {
     const auto found = std::ranges::find(read.archives, archive, &ArchiveAttachment::archive_uuid);
     return found != read.archives.end() ? &*found : nullptr;
+}
+
+namespace {
+
+// The archive's one MIGRATED root on the latest read, with the carrier its
+// latest revision records and the volume seen there, judging nothing of an
+// enclosure: of an archive that is not retired. In the screenshot mode only in
+// its pictures of a device attached otherwise (AttachedRead::
+// attached_otherwise), and then as SAMPLE DATA alone, as the views show it:
+// the sample identity for the carrier recorded, and the volume seen as the
+// sample identity on the sample device attached otherwise, so that no view
+// shows what was recorded of this computer's volume, nor its device.
+std::optional<EnclosureCase> migrated_place(const AttachedRead* read, const ArchiveStatus& status, IdentityShown shown)
+{
+    if (!read || !status.header || status.archive.status == "RETIRED" ||
+        (shown == IdentityShown::Sample && !read->attached_otherwise)) {
+        return std::nullopt;
+    }
+    const auto* attachment = attachment_of(*read, status.archive.archive_uuid);
+    if (!attachment || attachment->result != MatchResult::Migrated || attachment->places.size() != 1) {
+        return std::nullopt;
+    }
+    const auto& place = attachment->places.front();
+    if (place.volume >= read->archive_volumes.size()) {
+        return std::nullopt;
+    }
+    const auto& now = read->archive_volumes[place.volume];
+    const auto where = path_to_utf8(now.mount_point.empty() ? place.root : now.mount_point);
+    if (shown == IdentityShown::Sample) {
+        auto seen = displayed_identity(now, IdentityShown::Sample);
+        seen.devices = {sample_attached_otherwise_device()};
+        return EnclosureCase{where, place.root, displayed_identity(status.header->identity, IdentityShown::Sample),
+            std::move(seen)};
+    }
+    return EnclosureCase{where, place.root, status.header->identity, now};
+}
+
+} // namespace
+
+std::optional<OwnSerialCase> own_serial_case(const AttachedRead* read, const ArchiveStatus& status, IdentityShown shown)
+{
+    auto seen = migrated_place(read, status, shown);
+    if (!seen) {
+        return std::nullopt;
+    }
+    const auto known = read->confirmed_devices.find(status.archive.archive_uuid);
+    if (known == read->confirmed_devices.end()) {
+        return std::nullopt;
+    }
+    auto confirmation = confirmation_by_the_program(seen->recorded, seen->now, known->second);
+    if (!confirmation) {
+        return std::nullopt;
+    }
+    return OwnSerialCase{std::move(*seen), std::move(*confirmation)};
+}
+
+std::vector<Uuid> own_serial_cases(
+    const AttachedRead& read, const std::vector<ArchiveStatus>& statuses, IdentityShown shown)
+{
+    std::vector<Uuid> found;
+    for (const auto& status : statuses) {
+        if (own_serial_case(&read, status, shown)) {
+            found.push_back(status.archive.archive_uuid);
+        }
+    }
+    return found;
+}
+
+std::optional<EnclosureCase> compare_case(const AttachedRead* read, const ArchiveStatus& status, IdentityShown shown)
+{
+    auto seen = migrated_place(read, status, shown);
+    if (!seen) {
+        return std::nullopt;
+    }
+    const auto known = read->confirmed_devices.find(status.archive.archive_uuid);
+    if (known == read->confirmed_devices.end() || !operator_compares(seen->recorded, seen->now, known->second)) {
+        return std::nullopt;
+    }
+    return seen;
 }
 
 std::optional<EnclosureCase> enclosure_case_of(
@@ -244,6 +329,10 @@ std::optional<EnclosureCase> enclosure_case(const AttachedRead* read, const Arch
     }
     const auto* attachment = attachment_of(*read, status.archive.archive_uuid);
     if (!attachment) {
+        return std::nullopt;
+    }
+    // Decision 0056: a device known by its own serial is no question's.
+    if (own_serial_case(read, status, shown)) {
         return std::nullopt;
     }
     return enclosure_case_of(*attachment, read->archive_volumes, status.header->identity,
@@ -299,6 +388,27 @@ ArchiveAttached archive_attached(
         break;
     }
     case MatchResult::Migrated:
+        // Decision 0056: the archive's device attached otherwise, known by
+        // its own serial: FULL verify goes on at once, the program
+        // confirming it, in place of the relocation.
+        if (const auto known = own_serial_case(read, status, shown)) {
+            const auto own = known->confirmation.device ? known->confirmation.device->serial : std::string{};
+            attached.line = AttachedLine{
+                Attached::Migrated, text("Same device by its own serial, attached otherwise"), roots_of(*attachment)};
+            attached.notice = text.format("{} holds this archive's device: its own serial {} matches. Once FULL "
+                                          "verify passes, how it is attached now is recorded.",
+                known->seen.where, own);
+            attached.known_by_serial = true;
+            attached.verify_tooltip = text("This archive's device is attached otherwise than recorded, and its own "
+                                           "serial matches: FULL verify reads it in full and, once it passes, "
+                                           "records how it is attached now.");
+            attached.fields.push_back({text("Attached at"),
+                text.format("not as recorded: attached otherwise ({})", path_to_utf8(known->seen.root))});
+            attached.enclosure_recorded = enclosure_serial(known->seen.recorded);
+            attached.fields.push_back({text("Serial"),
+                text.format("{} (recorded), now {} (the device's own)", attached.enclosure_recorded, own)});
+            break;
+        }
         // Decision 0047: the archive's device behind another enclosure, which
         // FULL verify asks about first, in place of the relocation.
         if (const auto found = enclosure_case(read, status, shown)) {
@@ -315,6 +425,28 @@ ArchiveAttached archive_attached(
                 text.format("not as recorded: another enclosure ({})", path_to_utf8(found->root))});
             attached.enclosure_recorded = enclosure_serial(found->recorded);
             attached.fields.push_back({text("Enclosure serial"),
+                text.format("{} (recorded), now {}", attached.enclosure_recorded, enclosure_serial(found->now))});
+            break;
+        }
+        // Decision 0056: attached otherwise, the archive knowing no serial of
+        // its device: FULL verify first shows the serial the device reports,
+        // for the operator to compare with its label; relocation stays
+        // offered beside it.
+        if (const auto found = compare_case(read, status, shown)) {
+            attached.line = AttachedLine{
+                Attached::Migrated, text("The device differs from the one recorded"), roots_of(*attachment)};
+            attached.notice = text.format("The filesystem of this archive is on another device at {}. If it is this "
+                                          "archive's device attached otherwise, FULL verify first shows the serial it "
+                                          "reports, for you to compare with the one on the device's label.",
+                found->where);
+            attached.confirm_first = true;
+            attached.relocate_root = path_to_utf8(found->root);
+            attached.verify_tooltip = text("The filesystem of this archive is on another device than the one "
+                                           "recorded: FULL verify asks first whether it is the same device.");
+            attached.fields.push_back({text("Attached at"),
+                text.format("not as recorded: the filesystem is on another device ({})", path_to_utf8(found->root))});
+            attached.enclosure_recorded = enclosure_serial(found->recorded);
+            attached.fields.push_back({text("Serial"),
                 text.format("{} (recorded), now {}", attached.enclosure_recorded, enclosure_serial(found->now))});
             break;
         }
@@ -386,7 +518,7 @@ Pill health_pill(const app::Text& text, const std::optional<DeviceHealth>& healt
 std::vector<DeviceCard> device_cards(const app::Text& text, const AttachedRead& read,
     const std::vector<ArchiveName>& names, IdentityShown shown, const std::vector<std::filesystem::path>& registering,
     const KeptDeviceReads& reads, bool reader, const std::string& reading, const std::vector<Uuid>& enclosure_changed,
-    const std::vector<SmartRead>* smart_reads)
+    const std::vector<SmartRead>* smart_reads, const std::vector<Uuid>& known_by_serial)
 {
     // The sample list is sample data itself, shown as it is.
     const auto identity = read.sample ? IdentityShown::Recorded : shown;
@@ -417,8 +549,14 @@ std::vector<DeviceCard> device_cards(const app::Text& text, const AttachedRead& 
             // relocation's or a clone's.
             const bool enclosure = migrated && std::ranges::find(enclosure_changed, root.archive_uuid) !=
                                                    enclosure_changed.end();
+            // Decision 0056: the archive's device, by its own serial.
+            const bool known = migrated && std::ranges::find(known_by_serial, root.archive_uuid) !=
+                                               known_by_serial.end();
             line.archives.push_back({root.archive_uuid,
-                enclosure ? text.format("The filesystem belongs to {}, but the enclosure differs from the one "
+                known ? text.format("The filesystem belongs to {}; the device's own serial matches, attached "
+                                    "otherwise (MIGRATED)",
+                            label)
+                : enclosure ? text.format("The filesystem belongs to {}, but the enclosure differs from the one "
                                         "recorded (MIGRATED)",
                                 label)
                 : migrated ? text.format("The filesystem belongs to {}, but the device differs from the one recorded "

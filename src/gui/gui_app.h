@@ -245,6 +245,13 @@ struct GuiState {
     // while the screenshot mode runs, as its pictures are published;
     // otherwise what was recorded.
     IdentityShown identity_shown = IdentityShown::Recorded;
+    // Set by the screenshot tour for its pictures of a device attached
+    // otherwise (decision 0056): the reads of the attached devices see the
+    // volume of the sample archives' folders on the sample device attached
+    // otherwise (sample_attached_otherwise_device, SAMPLE DATA), which this
+    // sample archive knows as its confirmed device and the others as none.
+    // Never set outside the screenshot mode.
+    std::optional<Uuid> sample_attached_otherwise;
 
     // What Archives shows, kept across windows: the archive selected, whose
     // details show beside the list; the job that each archive's details show
@@ -1183,6 +1190,12 @@ void note_smart_alerts(GuiState& state);
 // the enclosure is still the one read (device_reads.h). `strict`: FULL verify
 // with strict metadata.
 void ask_about_enclosure(GuiState& state, const Uuid& archive, bool strict, const EnclosureCase& found);
+// Decision 0056: FULL verify of an archive whose device is seen attached
+// otherwise, with no serial of it recorded (compare_case): the dialog opens
+// on What the device reports, the serial the system reports, for the
+// operator to compare with the device's label; It is the same device starts
+// the FULL verify with their confirmation.
+void ask_to_compare(GuiState& state, const Uuid& archive, bool strict, const EnclosureCase& found);
 
 // Read the device's own serial... of Devices: reads it (read_own_identity),
 // then Devices shows it; a toast says why where it gave nothing.

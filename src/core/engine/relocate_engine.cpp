@@ -998,8 +998,15 @@ std::expected<RelocateOutcome, RelocateFailure> relocate_archive(
         }
         // Decision 0047: the archive is on a carrier whose device nobody
         // confirmed: the cached confirmed device goes, as confirmed_device
-        // ends it at a relocation.
-        if (auto uncached = store.remove_setting(device_identity_key(uuid)); !uncached) {
+        // ends it at a relocation. Decision 0056: unless the system reports
+        // the new carrier's device by its own serial, which is then cached.
+        if (auto own = device_reported_as_its_own(observed)) {
+            const ConfirmedDevice device{std::move(*own), run.finished, outcome.run_id};
+            if (auto cached = store.set_setting(device_identity_key(uuid), confirmed_device_json(device).dump());
+                !cached) {
+                return cached;
+            }
+        } else if (auto uncached = store.remove_setting(device_identity_key(uuid)); !uncached) {
             return uncached;
         }
         if (auto named = written->file->commit(); !named) {

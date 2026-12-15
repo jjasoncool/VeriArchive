@@ -638,6 +638,35 @@ std::optional<VerifyRequest> archive_verification(GuiState& state, const Uuid& a
     const auto status = std::ranges::find_if(state.archives_page.statuses,
         [&](const ArchiveStatus& listed) { return listed.archive.archive_uuid == archive; });
     if (status != state.archives_page.statuses.end()) {
+        const auto not_adding = [&state] {
+            show_message(state, [](const app::Text& text) {
+                return text.format("Not verified: {}",
+                    text("chunk hashes are not added by the verification that accepts another enclosure; verify "
+                         "the archive first, then add chunk hashes"));
+            });
+        };
+        // Decision 0056: its device known by its own serial, attached
+        // otherwise: the verification goes on at once with the program's
+        // confirmation, which its details then show.
+        if (const auto known = own_serial_case(attached_now(state), *status, state.identity_shown)) {
+            if (choice == VerifyChoice::AddingChunkHashes) {
+                not_adding();
+                return std::nullopt;
+            }
+            auto request = archive_request(state, archive, choice);
+            request.carrier_confirmation = known->confirmation;
+            return request;
+        }
+        // Decision 0056: attached otherwise, with no serial of its device
+        // recorded: what the device reports, for the operator to compare.
+        if (const auto found = compare_case(attached_now(state), *status, state.identity_shown)) {
+            if (choice == VerifyChoice::AddingChunkHashes) {
+                not_adding();
+                return std::nullopt;
+            }
+            ask_to_compare(state, archive, choice == VerifyChoice::StrictMetadata, *found);
+            return std::nullopt;
+        }
         if (const auto found = enclosure_case(attached_now(state), *status, state.identity_shown)) {
             if (choice == VerifyChoice::AddingChunkHashes) {
                 show_message(state, [](const app::Text& text) {

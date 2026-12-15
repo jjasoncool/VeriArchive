@@ -416,7 +416,11 @@ AdwDialog* make_dialog(GuiState& state, const Uuid& archive, bool strict, const 
     dialog.opened = ++state.enclosures_opened;
     AdwDialog* shown = adw_dialog_new();
     dialog.dialog = GTK_WIDGET(shown);
-    adw_dialog_set_title(shown, app::enclosure_question_title(text, found.where).c_str());
+    // Decision 0056: attached otherwise, no enclosure is what changed.
+    adw_dialog_set_title(shown, (facts.attached_otherwise
+                                        ? text.format("{} is attached otherwise than recorded", found.where)
+                                        : app::enclosure_question_title(text, found.where))
+                                    .c_str());
     // As tall as the step shown, which a later step may make shorter; as
     // wide as its paragraphs (paragraph_chars) or its answers in a row,
     // within the window.
@@ -616,7 +620,7 @@ void ask_about_enclosure(GuiState& state, const Uuid& archive, bool strict, cons
         });
         return;
     }
-    const auto confirmed = read_confirmed_device(*store, archive);
+    const auto confirmed = read_confirmed_device(*store, archive, &found.recorded);
     if (!confirmed) {
         show_message(state, [message = confirmed.error().message](const app::Text& text) {
             return text.format("Cannot read the confirmed device of this archive: {}", text(message));
@@ -630,6 +634,23 @@ void ask_about_enclosure(GuiState& state, const Uuid& archive, bool strict, cons
     // put in the same enclosure or dock since is described alike.
     close_dialogs(state);
     AdwDialog* shown = make_dialog(state, archive, strict, found, facts, EnclosureFlow{});
+    adw_dialog_present(shown, GTK_WIDGET(state.window));
+}
+
+void ask_to_compare(GuiState& state, const Uuid& archive, bool strict, const EnclosureCase& found)
+{
+    if (!state.window || !state.session || found.now.devices.size() != 1) {
+        return;
+    }
+    // Decision 0056: no read and no question of Windows: the system reports
+    // the device's own serial, shown at once for the operator to compare
+    // with the label (the step What the device reports).
+    auto facts = app::enclosure_facts(label_in_list(state, archive), found.recorded, found.now, std::nullopt);
+    facts.attached_otherwise = true;
+    const auto& device = found.now.devices.front();
+    close_dialogs(state);
+    AdwDialog* shown = make_dialog(state, archive, strict, found, facts,
+        EnclosureFlow{EnclosureStep::DeviceRead, DeviceIdentity{device.model, device.serial, device.wwn}, std::nullopt});
     adw_dialog_present(shown, GTK_WIDGET(state.window));
 }
 

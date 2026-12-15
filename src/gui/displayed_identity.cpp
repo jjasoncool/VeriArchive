@@ -107,6 +107,20 @@ std::vector<SampleVolume> sample_volumes()
     };
 }
 
+PhysicalDeviceInfo sample_attached_otherwise_device()
+{
+    // SAMPLE DATA: made up for the screenshot mode's pictures (decision 0056).
+    PhysicalDeviceInfo device;
+    device.device_ref = "SAMPLE-DEVICE-REF-05";
+    device.model = "SAMPLE-OWN-MODEL";
+    device.serial = sample_attached_otherwise_serial;
+    device.wwn = "SAMPLE-OWN-WWN-02";
+    device.capacity_bytes = sample_capacity;
+    device.bus = "sample-sata";
+    device.health = DeviceHealth{HealthStatus::Healthy, {}};
+    return device;
+}
+
 namespace {
 
 // SAMPLE DATA: an ATA SMART page (SMART READ DATA, or with `thresholds`

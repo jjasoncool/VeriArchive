@@ -165,8 +165,10 @@ struct OptionsChosen {
     std::optional<Uuid> copy_of;      // decision 0005
     // Decision 0047: read the device's own serial behind its enclosure as
     // the registration starts (device_serial_offer), with administrator
-    // permission; off by default, the operator chooses.
-    bool record_device_serial = false;
+    // permission. Decision 0056: on by default, so that the archive is known
+    // by its device's own serial from its first revision; the operator may
+    // turn it off, and a read declined or failed registers without it.
+    bool record_device_serial = true;
 };
 
 // Register Archive's "Record the device's own serial" (decision 0047): for a

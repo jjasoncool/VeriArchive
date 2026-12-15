@@ -34,11 +34,18 @@ namespace va::app {
 // What the enclosure question shows: the archive's label, the enclosure's
 // serial as the latest revision records it and as it is seen now
 // (enclosure_serial), and the archive's confirmed device, if it has one.
+//
+// Decision 0056: `attached_otherwise`, the device seen attached otherwise
+// than recorded with no enclosure changed (the window's compare_case), whose
+// serial the system reports as its own: what the device reports is shown at
+// once, for the operator to compare with the label, and their confirmation
+// is of the device as the system reports it (seen_by_system).
 struct EnclosureFacts {
     std::string label;
     std::string enclosure_recorded;
     std::string enclosure_now;
     std::optional<ConfirmedDevice> confirmed;
+    bool attached_otherwise = false;
 };
 
 EnclosureFacts enclosure_facts(const std::string& label, const VolumeInfo& recorded, const VolumeInfo& now,

@@ -218,6 +218,13 @@ bool serials_equal(std::string_view left, std::string_view right)
     return true;
 }
 
+bool serial_names_one_device(std::string_view serial)
+{
+    const auto normalised = normalise_serial(serial);
+    return !normalised.empty() &&
+           normalised.find_first_not_of(normalised.front()) != std::string::npos;
+}
+
 MatchOutcome match_identity(
     const MediaEvidence& evidence,
     std::string_view root_subpath,

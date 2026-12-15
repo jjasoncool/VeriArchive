@@ -21,7 +21,8 @@
 //
 // Decision 0047: for a source whose device is behind an enclosure that hides
 // the device's own serial, where this computer can read it, Options offers
-// Record the device's own serial, off until the operator turns it on; Start
+// Record the device's own serial, on unless the operator turns it off
+// (decision 0056); Start
 // registration then reads it first, off the window's thread, Windows asking
 // for administrator permission, and gives the read to the registration
 // (RegisterRequest::device_read). A read that gave nothing leaves Confirm
@@ -604,8 +605,12 @@ OptionsChosen chosen_options(const Wizard& wizard)
     chosen.copy_of = selected != GTK_INVALID_LIST_POSITION && selected > 0 && selected <= wizard.copy_of_uuids.size()
                          ? std::optional(wizard.copy_of_uuids[selected - 1])
                          : std::nullopt;
-    chosen.record_device_serial =
-        wizard.device_serial && adw_switch_row_get_active(ADW_SWITCH_ROW(wizard.device_serial));
+    // Where the switch is not shown, the choice stays as it was (decision
+    // 0056: on, unless the operator turned it off), for a source that offers
+    // it later; only a source that offers it reads it (device_serial_offer).
+    if (wizard.device_serial) {
+        chosen.record_device_serial = adw_switch_row_get_active(ADW_SWITCH_ROW(wizard.device_serial));
+    }
     return chosen;
 }
 

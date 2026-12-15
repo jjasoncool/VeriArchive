@@ -80,6 +80,16 @@ struct Enclosed : test::EngineFixture {
     // The same device seen through another enclosure (sample).
     void move_to(const std::string& enclosure) { media.volume.devices.front().serial = enclosure; }
 
+    // Decision 0056: the same filesystem on a device attached directly (bus
+    // sata), which the system reports by `serial`, its own (sample).
+    void attach_directly(const std::string& serial)
+    {
+        auto& device = media.volume.devices.front();
+        device.bus = "sata";
+        device.serial = serial;
+        device.enclosure_hides_identity = false;
+    }
+
     std::expected<va::VerifyOutcome, va::VerifyStop> verify_by_uuid(
         std::optional<CarrierConfirmation> confirmation = std::nullopt)
     {
@@ -858,10 +868,29 @@ void the_confirmed_device_follows_the_history()
     CHECK(!va::confirmed_device_from_json(nlohmann::json{{"model", "SAMPLE"}}));
 }
 
-// A relocation puts the archive on a carrier whose device nobody confirmed:
-// the cached confirmed device goes, and confirmed_device ends there.
+// A relocation puts the archive on another carrier. Behind an enclosure, its
+// device nobody confirmed: the cached confirmed device goes, and
+// confirmed_device ends there. Decision 0056: onto a device that the system
+// reports by its own serial (bus sata), that device is the archive's from then
+// on, cached.
 void a_relocation_ends_the_confirmed_device()
 {
+    {
+        Enclosed fixture(sample_read("SAMPLE-DEVICE-1"));
+        CHECK(!fixture.store.setting(va::device_identity_key(fixture.archive_uuid)).value_or("").empty());
+        fixture.move_to(enclosure_c);
+        va::RelocateServices services{fixture.archive, *fixture.repository.files, *fixture.repository.writer,
+            fixture.media, fixture.store, fixture.repository.context.repo, fixture.repository.context.repository_uuid,
+            fixture.host, fixture.processes};
+        va::RelocateRequest request;
+        request.archive_uuid = fixture.archive_uuid;
+        request.root = fixture.archive.root();
+        const auto relocated = va::relocate_archive(services, request, fixture.cancel, fixture.progress);
+        CHECK(relocated && relocated->revision == 2);
+        CHECK(fixture.store.setting(va::device_identity_key(fixture.archive_uuid)).value_or("x").empty());
+        const auto confirmed = va::read_confirmed_device(fixture.store, fixture.archive_uuid);
+        CHECK(confirmed && !*confirmed);
+    }
     Enclosed fixture(sample_read("SAMPLE-DEVICE-1"), "sata");
     CHECK(!fixture.store.setting(va::device_identity_key(fixture.archive_uuid)).value_or("").empty());
     fixture.move_to("SAMPLE-INTERNAL-2");
@@ -873,9 +902,9 @@ void a_relocation_ends_the_confirmed_device()
     request.root = fixture.archive.root();
     const auto relocated = va::relocate_archive(services, request, fixture.cancel, fixture.progress);
     CHECK(relocated && relocated->revision == 2);
-    CHECK(fixture.store.setting(va::device_identity_key(fixture.archive_uuid)).value_or("x").empty());
+    CHECK(fixture.store.setting(va::device_identity_key(fixture.archive_uuid)).value_or("").contains("SAMPLE-INTERNAL-2"));
     const auto confirmed = va::read_confirmed_device(fixture.store, fixture.archive_uuid);
-    CHECK(confirmed && !*confirmed);
+    CHECK(confirmed && *confirmed && (*confirmed)->device.serial == "SAMPLE-INTERNAL-2");
     // The relocation wrote its revision as before, through the shared writer.
     const auto manifest = va::load_recorded_manifest(fixture.store, *fixture.repository.files,
         fixture.repository.context.repo, fixture.archive_uuid, 2);
@@ -1027,10 +1056,260 @@ void the_engine_sentences_are_translated()
     CHECK(va::app::carrier_line(chinese, outcome).empty());
 }
 
+// Decision 0056: which serial names one device, which volume reports its
+// device's own serial, when the program confirms a carrier itself and when the
+// operator compares, the records, and the confirmed device a manifest alone
+// gives. SAMPLE DATA ONLY.
+void own_serials_and_their_rules()
+{
+    CHECK(va::serial_names_one_device("SAMPLE-DEVICE-1"));
+    CHECK(!va::serial_names_one_device(""));
+    CHECK(!va::serial_names_one_device("   "));
+    CHECK(!va::serial_names_one_device("00000000"));
+    CHECK(!va::serial_names_one_device("FFFF FFFF"));
+    CHECK(!va::serial_names_one_device("ffffFFFF"));
+
+    va::VolumeInfo usb_a = test::fake_volume("/vol");
+    usb_a.devices.front().serial = enclosure_a;
+    usb_a.devices.front().bus = "usb";
+    auto sata = usb_a;
+    sata.devices.front().bus = "sata";
+    sata.devices.front().serial = "SAMPLE-DEVICE-1";
+    const auto own = va::device_reported_as_its_own(sata);
+    CHECK(own && own->serial == "SAMPLE-DEVICE-1");
+    CHECK(!va::device_reported_as_its_own(usb_a));
+    for (const char* bus : {"nvme", "scsi", ""}) {
+        auto other = sata;
+        other.devices.front().bus = bus;
+        CHECK(!va::device_reported_as_its_own(other));
+    }
+    auto zeros = sata;
+    zeros.devices.front().serial = "0000000000";
+    CHECK(!va::device_reported_as_its_own(zeros));
+    auto spanned = sata;
+    spanned.devices.push_back(sata.devices.front());
+    CHECK(!va::device_reported_as_its_own(spanned));
+
+    // The program's confirmation: the confirmed device's own serial, seen.
+    const std::optional<va::ConfirmedDevice> known = va::ConfirmedDevice{sample_device("SAMPLE-DEVICE-1"), "", ""};
+    const auto confirmation = va::confirmation_by_the_program(usb_a, sata, known);
+    CHECK(confirmation && confirmation->how == CarrierConfirmation::How::DeviceSerial &&
+          confirmation->seen_by_system && confirmation->device && confirmation->device->serial == "SAMPLE-DEVICE-1" &&
+          confirmation->enclosure_recorded == enclosure_a && confirmation->enclosure_now == "SAMPLE-DEVICE-1");
+    auto passing = sata;  // an enclosure that passes the device's own serial on
+    passing.devices.front().bus = "usb";
+    CHECK(va::confirmation_by_the_program(usb_a, passing, known));
+    auto another = sata;
+    another.devices.front().serial = "SAMPLE-DEVICE-9";
+    CHECK(!va::confirmation_by_the_program(usb_a, another, known));
+    CHECK(!va::confirmation_by_the_program(usb_a, sata, std::nullopt));
+    CHECK(!va::confirmation_by_the_program(usb_a, spanned, known));
+    auto smaller = usb_a;
+    smaller.devices.front().capacity_bytes = 4000000000000;
+    auto larger = sata;
+    larger.devices.front().capacity_bytes = 4100000000000;
+    CHECK(!va::confirmation_by_the_program(smaller, larger, known));
+    larger.devices.front().capacity_bytes = 4000000000000;
+    CHECK(va::confirmation_by_the_program(smaller, larger, known));
+    const std::optional<va::ConfirmedDevice> blank = va::ConfirmedDevice{sample_device("00000000"), "", ""};
+    auto blank_now = sata;
+    blank_now.devices.front().serial = "00000000";
+    CHECK(!va::confirmation_by_the_program(usb_a, blank_now, blank));
+
+    // The operator compares: no confirmed device, no enclosure changed.
+    const auto compared = va::operator_compares(usb_a, sata, std::nullopt);
+    CHECK(compared && compared->serial == "SAMPLE-DEVICE-1");
+    CHECK(!va::operator_compares(usb_a, sata, known));
+    CHECK(!va::operator_compares(usb_a, blank_now, std::nullopt));
+    auto hidden = usb_a;
+    hidden.devices.front().serial = enclosure_b;
+    hidden.devices.front().enclosure_hides_identity = true;
+    CHECK(!va::operator_compares(usb_a, hidden, std::nullopt));
+
+    // The records: the device as the system reports it, both ways.
+    const auto json = va::carrier_confirmation_json(*confirmation, 1);
+    CHECK(at(json, "/device/how") == "system" && at(json, "/device/serial") == "SAMPLE-DEVICE-1");
+    const auto back = va::carrier_confirmation_from_json(json);
+    CHECK(back && back->confirmation.seen_by_system && back->confirmation.how == CarrierConfirmation::How::DeviceSerial);
+    const auto read_json = va::carrier_confirmation_json(by_serial(enclosure_a, enclosure_b, sample_device("SAMPLE-DEVICE-1")), 1);
+    CHECK(!read_json["device"].contains("how"));
+    const auto read_back = va::carrier_confirmation_from_json(read_json);
+    CHECK(read_back && !read_back->confirmation.seen_by_system);
+
+    // A manifest alone (a rebuilt index): its carrier on bus sata names the
+    // device; on bus usb, nothing.
+    const std::vector<va::VerifyRunRecord> no_runs;
+    const std::vector<va::EvidenceRecord> no_evidence;
+    const auto from_manifest = va::confirmed_device(no_runs, no_evidence, &sata);
+    CHECK(from_manifest && from_manifest->device.serial == "SAMPLE-DEVICE-1");
+    CHECK(!va::confirmed_device(no_runs, no_evidence, &usb_a));
+}
+
+// Decision 0056: the device taken out of its enclosure and attached on SATA
+// (sample), whose own serial its registration read. FULL verify by its uuid
+// goes on with no confirmation offered, the program confirming it by the
+// serial the system reports; it records revision 2 with the carrier seen now,
+// the archive keeps its confirmed device, and the next verification matches.
+// Back into an enclosure that hides the serial, a read of the same serial
+// verifies by it.
+void a_device_taken_out_of_its_enclosure_is_known_by_its_serial()
+{
+    Enclosed fixture(sample_read("SAMPLE-DEVICE-1"));
+    fixture.attach_directly("SAMPLE-DEVICE-1");
+    const auto outcome = fixture.verify_by_uuid();
+    CHECK(outcome && outcome->result == "PASSED");
+    if (!outcome) {
+        std::cerr << "  stopped: " << outcome.error().message << '\n';
+        return;
+    }
+    CHECK(outcome->identity.result == va::MatchResult::Migrated);
+    CHECK(outcome->carrier_confirmed &&
+          outcome->carrier_confirmed->confirmation.how == CarrierConfirmation::How::DeviceSerial &&
+          outcome->carrier_confirmed->confirmation.seen_by_system);
+    CHECK(outcome->carrier_revision == 2 && fixture.revision() == 2);
+    const auto runs = fixture.runs();
+    CHECK(runs.size() == 1);
+    if (runs.size() != 1) {
+        return;
+    }
+    const auto counts = counts_of(runs.front());
+    CHECK(at(counts, "/carrier_confirmed/how") == "device_serial" &&
+          at(counts, "/carrier_confirmed/device/how") == "system" &&
+          at(counts, "/carrier_confirmed/device/serial") == "SAMPLE-DEVICE-1" &&
+          at(counts, "/carrier_confirmed/enclosure_recorded") == enclosure_a);
+    const auto evidence = fixture.store.run_evidence(runs.front().run_id);
+    CHECK(evidence && *evidence && (*evidence)->operator_note == "attached otherwise, same device by its serial");
+    const auto manifest = va::load_recorded_manifest(fixture.store, *fixture.repository.files,
+        fixture.repository.context.repo, fixture.archive_uuid, 2);
+    CHECK(manifest && manifest->header.identity.devices.size() == 1 &&
+          manifest->header.identity.devices.front().bus == "sata" &&
+          manifest->header.identity.devices.front().serial == "SAMPLE-DEVICE-1");
+    const auto confirmed = va::read_confirmed_device(fixture.store, fixture.archive_uuid);
+    CHECK(confirmed && *confirmed && (*confirmed)->device.serial == "SAMPLE-DEVICE-1");
+    CHECK(fixture.store.setting(va::device_identity_key(fixture.archive_uuid)).value_or("").contains("SAMPLE-DEVICE-1"));
+    CHECK(fixture.chain_holds());
+
+    const Text english(Language::English);
+    const Text chinese(Language::TraditionalChinese);
+    CHECK(va::app::history_note(english, runs.front()) == "attached otherwise, same device by its serial");
+    CHECK(va::app::history_note(chinese, runs.front()) == "連接方式已改變，裝置本身的序號相符");
+    CHECK(va::app::carrier_line(english, *outcome) ==
+          "new carrier recorded: revision 2 records it (the device's serial matches)");
+    CHECK(va::app::carrier_line(chinese, *outcome, true) == "已記下新的載體：由版次 2 記錄（裝置本身的序號相符）");
+    CHECK(va::app::confirmed_identity_words(chinese, outcome->carrier_confirmed->confirmation) ==
+          "已遷移：連接方式與記錄中的不同（裝置本身的序號相符）");
+
+    const auto next = fixture.verify_by_uuid();
+    CHECK(next && next->result == "PASSED" && next->identity.result == va::MatchResult::Match &&
+          !next->carrier_confirmed);
+
+    // Back into an enclosure that hides the device's own serial (sample):
+    // decision 0047's question, whose read of the same serial verifies by it.
+    auto& device = fixture.media.volume.devices.front();
+    device.bus = "usb";
+    device.serial = enclosure_c;
+    device.enclosure_hides_identity = true;
+    const auto back = fixture.verify_by_uuid(by_serial("SAMPLE-DEVICE-1", enclosure_c, sample_device("SAMPLE-DEVICE-1")));
+    CHECK(back && back->result == "PASSED" && back->carrier_revision == 3);
+}
+
+// Decision 0056: another device is never taken for the archive's. Another
+// serial, a serial that names no device, a capacity that differs, and a
+// verification by root stop as every MIGRATED does; a device that holds other
+// content FAILS, and nothing of the carrier is recorded. SAMPLE DATA ONLY.
+void another_device_is_not_taken_for_the_archives()
+{
+    const auto stops = [](Enclosed& fixture, const std::expected<va::VerifyOutcome, va::VerifyStop>& stopped) {
+        CHECK(!stopped && stopped.error().kind == va::VerifyStop::Kind::Decision &&
+              stopped.error().identity.result == va::MatchResult::Migrated &&
+              stopped.error().message.ends_with(
+                  "confirm with `archive relocate " + fixture.archive_uuid + " <root_path>`"));
+        CHECK(fixture.runs().empty() && fixture.revision() == 1);
+    };
+    {
+        Enclosed fixture(sample_read("SAMPLE-DEVICE-1"));
+        fixture.attach_directly("SAMPLE-DEVICE-9");
+        stops(fixture, fixture.verify_by_uuid());
+    }
+    {
+        Enclosed fixture(sample_read("SAMPLE-DEVICE-1"));
+        fixture.attach_directly("0000000000");
+        stops(fixture, fixture.verify_by_uuid());
+    }
+    {
+        Enclosed fixture(sample_read("SAMPLE-DEVICE-1"), "usb",
+            [](Enclosed& before) { before.media.volume.devices.front().capacity_bytes = 4000000000000; });
+        fixture.attach_directly("SAMPLE-DEVICE-1");
+        fixture.media.volume.devices.front().capacity_bytes = 8000000000000;
+        stops(fixture, fixture.verify_by_uuid());
+    }
+    {
+        Enclosed fixture(sample_read("SAMPLE-DEVICE-1"));
+        fixture.attach_directly("SAMPLE-DEVICE-1");
+        stops(fixture, fixture.verify(fixture.archive.root()));
+    }
+    Enclosed fixture(sample_read("SAMPLE-DEVICE-1"));
+    fixture.attach_directly("SAMPLE-DEVICE-1");
+    fixture.archive.node("SAMPLE-notes.txt").content = "other notes"; // other content (sample)
+    const auto outcome = fixture.verify_by_uuid();
+    CHECK(outcome && outcome->result == "FAILED" && outcome->carrier_confirmed && outcome->carrier_revision == 0 &&
+          outcome->carrier_not_recorded == "the verification did not pass");
+    CHECK(fixture.revision() == 1 && fixture.chain_holds());
+    if (outcome) {
+        CHECK(va::app::carrier_line(Text(Language::TraditionalChinese), *outcome, true) == "未記下新的載體：驗證未通過");
+    }
+}
+
+// Decision 0056: no serial of the device recorded. The operator compares the
+// serial that the system reports with the device's label; their confirmation
+// records the new carrier once it passes, and that device is the archive's
+// from then on. A confirmation of another device than the one seen, or where
+// the archive's confirmed device is another, is refused. SAMPLE DATA ONLY.
+void the_operator_compares_the_serial_the_system_reports()
+{
+    Enclosed fixture;
+    fixture.attach_directly("SAMPLE-DEVICE-1");
+    const auto stopped = fixture.verify_by_uuid();
+    CHECK(!stopped && stopped.error().identity.result == va::MatchResult::Migrated);
+    auto compared = by_operator(enclosure_a, "SAMPLE-DEVICE-1", sample_device("SAMPLE-DEVICE-1"));
+    compared.seen_by_system = true;
+    const auto outcome = fixture.verify_by_uuid(compared);
+    CHECK(outcome && outcome->result == "PASSED" && outcome->carrier_revision == 2);
+    const auto runs = fixture.runs();
+    CHECK(runs.size() == 1);
+    if (runs.size() == 1) {
+        const auto evidence = fixture.store.run_evidence(runs.front().run_id);
+        CHECK(evidence && *evidence &&
+              (*evidence)->operator_note == "attached otherwise, confirmed by the operator after comparing the device's serial");
+        CHECK(va::app::history_note(Text(Language::TraditionalChinese), runs.front()) == "連接方式已改變，對照序號後由您確認");
+    }
+    const auto confirmed = va::read_confirmed_device(fixture.store, fixture.archive_uuid);
+    CHECK(confirmed && *confirmed && (*confirmed)->device.serial == "SAMPLE-DEVICE-1");
+
+    Enclosed other;
+    other.attach_directly("SAMPLE-DEVICE-2");
+    const auto wrong = other.verify_by_uuid(compared);
+    CHECK(!wrong && wrong.error().kind == va::VerifyStop::Kind::Refused);
+    CHECK(other.runs().empty() && other.revision() == 1);
+
+    Enclosed known(sample_read("SAMPLE-DEVICE-1"));
+    known.attach_directly("SAMPLE-DEVICE-2");
+    auto another = by_operator(enclosure_a, "SAMPLE-DEVICE-2", sample_device("SAMPLE-DEVICE-2", "5000c0ffee000002"));
+    another.seen_by_system = true;
+    const auto refused = known.verify_by_uuid(another);
+    CHECK(!refused && refused.error().kind == va::VerifyStop::Kind::Refused &&
+          refused.error().message.ends_with("it is another device"));
+    CHECK(known.runs().empty() && known.revision() == 1);
+}
+
 } // namespace
 
 void carrier_confirmation_tests()
 {
+    own_serials_and_their_rules();
+    a_device_taken_out_of_its_enclosure_is_known_by_its_serial();
+    another_device_is_not_taken_for_the_archives();
+    the_operator_compares_the_serial_the_system_reports();
     enclosures_and_records();
     without_a_confirmation_a_changed_enclosure_stops();
     an_operator_confirmation_records_the_new_carrier();

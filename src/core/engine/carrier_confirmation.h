@@ -19,6 +19,16 @@
 // A device's own identity read at registration is evidence, not history: it
 // is kept in the registration's media evidence (device_identity_member), and
 // the settings cache the archive's confirmed device (device_identity_key).
+//
+// Decision 0056: a device is known by its own serial however it is attached.
+// On bus sata the system reports a device by its own identity, so a revision
+// read from one device on that bus records the device's own serial in its
+// manifest, and where the archive's confirmed device is seen again by its own
+// serial, through whatever attaches it, the program confirms the carrier
+// itself (confirmation_by_the_program): no question, no reader, no
+// administrator permission. Where an archive has no confirmed device and its
+// device is seen attached otherwise, by a serial that names one device, the
+// operator compares that serial with the device's label (operator_compares).
 #include "common/types.h"
 #include "core/repository/archive_store.h"
 
@@ -45,12 +55,20 @@ namespace va {
 // enclosure's serial as the latest revision records it and as it is seen now
 // (enclosure_serial), as the operator was shown them: the confirmation holds
 // for that change only.
+//
+// Decision 0056: `seen_by_system`, the device as the system reports it
+// without elevation (its serial its own), not read by the device identity
+// reader: the program's confirmation (DeviceSerial), or the operator's after
+// comparing that serial with the label (Operator). The records note it as the
+// device's "how": "system". It is taken where the device is attached
+// otherwise than recorded, whether or not an enclosure changed.
 struct CarrierConfirmation {
     enum class How { DeviceSerial, Operator };
     How how = How::Operator;
     std::optional<DeviceIdentity> device;  // the read: always for DeviceSerial
     std::string enclosure_recorded;
     std::string enclosure_now;
+    bool seen_by_system = false;
 };
 
 // A confirmation as a run records it: with the revision N of the archive it
@@ -77,8 +95,9 @@ inline std::string device_identity_key(const Uuid& archive_uuid)
 // "device_serial" or "operator", as the records hold it.
 std::string_view confirmation_how_code(CarrierConfirmation::How how);
 
-// {"how": ..., "device": {"model","serial","wwn"} (only where read),
-// "enclosure_recorded": ..., "enclosure_now": ..., "from_revision": N}.
+// {"how": ..., "device": {"model","serial","wwn"} (only where read; with
+// "how": "system" where seen_by_system), "enclosure_recorded": ...,
+// "enclosure_now": ..., "from_revision": N}.
 nlohmann::json carrier_confirmation_json(const CarrierConfirmation& confirmation, std::uint32_t from_revision);
 // Nothing for a value that is no confirmation (another type, an unknown how,
 // no revision); a device without a serial and a WWN is no read.
@@ -103,6 +122,14 @@ std::optional<DeviceIdentityRead> device_read_of_evidence(const EvidenceRecord& 
 // WWN.
 bool same_device_identity(const DeviceIdentity& left, const DeviceIdentity& right);
 
+// Decision 0056: the device that `volume` reports as its own: its one device,
+// on bus sata, whose serial names one device (serial_names_one_device), as
+// {model, serial, wwn}. Nothing for any other bus: usb may report the
+// enclosure's serial, nvme an identifier of its namespace, scsi an iSCSI
+// target's or a RAID controller's logical disk; nor for a volume of several
+// devices.
+std::optional<DeviceIdentity> device_reported_as_its_own(const VolumeInfo& volume);
+
 // The serial by which a carrier's enclosure is known: its one device's serial,
 // or its WWN where it reports none; empty for a volume without one device.
 std::string enclosure_serial(const VolumeInfo& volume);
@@ -126,13 +153,20 @@ bool enclosure_changed(const VolumeInfo& recorded, const VolumeInfo& now);
 // it ends it: the archive is on another carrier since, whose device nobody
 // confirmed. `runs` and `evidence` of one archive (ArchiveStore::verify_runs,
 // ArchiveStore::archive_evidence).
+//
+// Decision 0056: a registration or a relocation whose volume was one device
+// on bus sata (device_reported_as_its_own of its evidence) records that
+// device, with no read; and where the archive's latest revision records such
+// a carrier (`latest`, the identity of its latest manifest), that device is
+// the archive's, whatever the history says (a rebuilt index lost it), with
+// the history's time where the history names the same device.
 struct ConfirmedDevice {
     DeviceIdentity device;
     Timestamp confirmed_at;  // when: the run's end, or the registration's evidence
     std::string run_id;      // the run whose confirmation recorded it; empty: read at a registration
 };
-std::optional<ConfirmedDevice> confirmed_device(
-    std::span<const VerifyRunRecord> runs, std::span<const EvidenceRecord> evidence);
+std::optional<ConfirmedDevice> confirmed_device(std::span<const VerifyRunRecord> runs,
+    std::span<const EvidenceRecord> evidence, const VolumeInfo* latest = nullptr);
 
 // {"model","serial","wwn","confirmed_at","run_id"}: the value of the setting
 // device_identity_key, which registration and a run that recorded the new
@@ -141,8 +175,30 @@ nlohmann::json confirmed_device_json(const ConfirmedDevice& device);
 std::optional<ConfirmedDevice> confirmed_device_from_json(const nlohmann::json& json);
 
 // confirmed_device of the archive, from its runs and its media evidence in
-// `store`.
+// `store`, and its latest revision's carrier `latest` (decision 0056).
 std::expected<std::optional<ConfirmedDevice>, IoError> read_confirmed_device(
-    ArchiveStore& store, const Uuid& archive_uuid);
+    ArchiveStore& store, const Uuid& archive_uuid, const VolumeInfo* latest = nullptr);
+
+// Decision 0056: the program's own confirmation that `now` holds the
+// archive's device, for a MIGRATED match of `now` with the carrier `recorded`
+// (the same filesystem on another device): one device on each side, the
+// archive has a confirmed device, the device seen now reports, as the system
+// describes it, a serial that names one device and is that device's serial
+// (serials_equal: a WWN is never compared here, as the system's and the
+// reader's may be written differently), and the two capacities do not differ
+// by more than 1 % (R-95's device-replaced). How = DeviceSerial,
+// seen_by_system, the device as the system reports it, the serials as
+// enclosure_serial gives them. Nothing otherwise.
+std::optional<CarrierConfirmation> confirmation_by_the_program(
+    const VolumeInfo& recorded, const VolumeInfo& now, const std::optional<ConfirmedDevice>& confirmed);
+
+// Decision 0056: the device whose serial, as the system reports it, the
+// operator compares with the device's label, for a MIGRATED match of `now`
+// with `recorded` that is no changed enclosure (enclosure_changed): one device
+// on each side, the archive has no confirmed device, and the device seen now
+// reports a serial that names one device. Its confirmation is an operator
+// confirmation with that device, seen_by_system. Nothing otherwise.
+std::optional<DeviceIdentity> operator_compares(
+    const VolumeInfo& recorded, const VolumeInfo& now, const std::optional<ConfirmedDevice>& confirmed);
 
 } // namespace va

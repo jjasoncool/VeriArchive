@@ -14,6 +14,7 @@
 #include "app/text.h"
 #include "core/engine/archive_status.h"
 #include "core/engine/attached.h"
+#include "core/engine/carrier_confirmation.h"
 #include "gui/archive_rows.h"
 #include "gui/device_reads.h"
 #include "gui/displayed_identity.h"
@@ -25,6 +26,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -53,12 +55,24 @@ struct AttachedRead {
     // sample archives' folders, and the sample identity.
     std::vector<ArchiveAttachment> archives;
     std::vector<VolumeInfo> archive_volumes;
+    // Decision 0056: the confirmed device (confirmed_device, with the latest
+    // revision's carrier) of each archive found MIGRATED at one root, or that
+    // it has none; an archive whose history could not be read is not listed,
+    // and is told only as decision 0047 tells it.
+    std::map<Uuid, std::optional<ConfirmedDevice>> confirmed_devices;
     // A repository is open, whose archives were matched.
     bool repository = false;
     // Why its archives could not be matched: its records could not be read
     // (an engine sentence).
     std::optional<std::string> unread;
     bool sample = false;  // the screenshot mode's sample list
+    // The screenshot mode's last pictures (decision 0056): the volumes of the
+    // sample archives' folders seen on the sample device attached otherwise
+    // (sample_attached_otherwise_device), so that Archives tells each sample
+    // archive found MIGRATED there as a device known by its own serial or one
+    // whose serial the operator compares, with the sample identity for what
+    // was recorded and that sample device for what is seen (migrated_place).
+    bool attached_otherwise = false;
 };
 
 // Puts one read together: where_attached of `candidates` (the archives whose
@@ -72,9 +86,12 @@ struct AttachedRead {
 // device's, which is not asked, and no space in use, which is not read: so
 // Devices shows the sample archives on a volume, as Archives does, and
 // nothing of the volume but its mount point, which their roots hold anyway.
+// With `attached_otherwise` (decision 0056), `own` are those volumes as the
+// sample device attached otherwise holds them (devices_poll.cpp), and each is
+// listed on that sample device in place of the sample identity's.
 AttachedRead attached_read(app::AttachedDevices attached, const std::vector<std::optional<std::uint64_t>>& used,
     std::span<const ArchiveCandidate> candidates, bool repository, std::optional<std::string> unread,
-    bool sample = false, std::vector<VolumeInfo> own = {});
+    bool sample = false, std::vector<VolumeInfo> own = {}, bool attached_otherwise = false);
 
 // Where an archive is attached now, as Archives says it.
 enum class Attached {
@@ -119,6 +136,10 @@ struct ArchiveAttached {
     // shows beside the one seen now.
     bool confirm_first = false;
     std::string enclosure_recorded;
+    // Decision 0056: its device seen attached otherwise and known by its own
+    // serial (own_serial_case): FULL verify goes on at once with the
+    // program's confirmation; no relocation is offered beside the notice.
+    bool known_by_serial = false;
     bool operator==(const ArchiveAttached&) const = default;
 };
 
@@ -161,6 +182,29 @@ std::optional<EnclosureCase> enclosure_case(const AttachedRead* read, const Arch
 // Devices names them under their volume (device_cards).
 std::vector<Uuid> enclosure_cases(
     const AttachedRead& read, const std::vector<ArchiveStatus>& statuses, IdentityShown shown);
+
+// Decision 0056: the archive's device seen attached otherwise than recorded
+// (MIGRATED at one root, an enclosure changed or not), of an archive that is
+// not retired, whose confirmed device the system reports now by its own
+// serial (confirmation_by_the_program): FULL verify goes on with
+// `confirmation`, with no question. Never in the screenshot mode. It comes
+// before enclosure_case, which leaves it out.
+struct OwnSerialCase {
+    EnclosureCase seen;
+    CarrierConfirmation confirmation;
+};
+std::optional<OwnSerialCase> own_serial_case(
+    const AttachedRead* read, const ArchiveStatus& status, IdentityShown shown);
+// The archives among `statuses` for which own_serial_case holds on `read`.
+std::vector<Uuid> own_serial_cases(
+    const AttachedRead& read, const std::vector<ArchiveStatus>& statuses, IdentityShown shown);
+
+// Decision 0056: the archive's device seen attached otherwise, by a serial
+// that names one device, where no enclosure changed (enclosure_changed) and
+// the archive has no confirmed device (operator_compares): FULL verify asks
+// first, showing what the device reports, for the operator to compare it
+// with the device's label. Never in the screenshot mode.
+std::optional<EnclosureCase> compare_case(const AttachedRead* read, const ArchiveStatus& status, IdentityShown shown);
 
 // A device's health as a pill (decision 0044): "Healthy" (健康, Success),
 // "Warning (predicting failure)" (警告（預測即將故障）, Warning), "Unhealthy
@@ -244,12 +288,14 @@ struct DeviceCard {
 // `reading`: the device whose own serial is being read, if one is;
 // `enclosure_changed`: the archives found behind a changed enclosure
 // (enclosure_cases), whose MIGRATED root says that the enclosure differs, as
-// Archives says it, where any other says that the device differs.
+// Archives says it, where any other says that the device differs;
+// `known_by_serial`: those whose device is known by its own serial there
+// (own_serial_cases, decision 0056), whose root says so.
 std::vector<DeviceCard> device_cards(const app::Text& text, const AttachedRead& read,
     const std::vector<ArchiveName>& names, IdentityShown shown,
     const std::vector<std::filesystem::path>& registering = {}, const KeptDeviceReads& reads = {},
     bool reader = false, const std::string& reading = {}, const std::vector<Uuid>& enclosure_changed = {},
-    const std::vector<SmartRead>* smart_reads = nullptr);
+    const std::vector<SmartRead>* smart_reads = nullptr, const std::vector<Uuid>& known_by_serial = {});
 
 // The head of Devices: "3 devices attached", or that none is.
 std::string devices_status(const app::Text& text, const AttachedRead& read);

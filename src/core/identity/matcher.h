@@ -63,4 +63,9 @@ MatchOutcome match_identity(
 // (as some Windows drivers report) also counts as equal.
 bool serials_equal(std::string_view left, std::string_view right);
 
+// Whether a serial can name one device (decision 0056): compared as
+// serials_equal compares, it is not empty and not one character repeated
+// ("0000...", "FFFF..."), as some devices and enclosures report for every unit.
+bool serial_names_one_device(std::string_view serial);
+
 } // namespace va

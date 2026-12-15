@@ -55,6 +55,12 @@ std::string history_note(const Text& text, const VerifyRunRecord& run)
     // Decision 0047: how the enclosure was confirmed, as the media evidence
     // of the run notes it too.
     if (const auto confirmed = carrier_confirmed(run)) {
+        // Decision 0056: the device as the system reports it, attached otherwise.
+        if (confirmed->confirmation.seen_by_system) {
+            return confirmed->confirmation.how == CarrierConfirmation::How::DeviceSerial
+                       ? text("attached otherwise, same device by its serial")
+                       : text("attached otherwise, confirmed by the operator after comparing the device's serial");
+        }
         if (confirmed->confirmation.how == CarrierConfirmation::How::DeviceSerial) {
             return text("enclosure changed, same device by its serial");
         }

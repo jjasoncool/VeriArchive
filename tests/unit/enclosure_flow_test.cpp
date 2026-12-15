@@ -682,10 +682,11 @@ void register_archive_offers_to_record_the_serial()
     const auto kept = va::gui::device_serial_offer(source, options, IdentityShown::Recorded, false, reads);
     CHECK(kept && kept->kept && kept->kept->device.serial == "SAMPLE-OWN-SERIAL-1");
 
-    // The switch is off by default; the operator chooses.
+    // The switch is on by default (decision 0056); the operator may turn it off.
     va::gui::OptionsChosen chosen;
-    CHECK(!chosen.record_device_serial);
+    CHECK(chosen.record_device_serial);
     const auto serial_field = [](std::string value) { return va::gui::Field{"裝置本身的序號", std::move(value)}; };
+    chosen.record_device_serial = false;
     CHECK(va::gui::device_serial_field(chinese, offer, chosen, false) == serial_field("不記錄"));
     chosen.record_device_serial = true;
     CHECK(va::gui::device_serial_field(chinese, offer, chosen, false) ==
@@ -740,8 +741,158 @@ void the_screenshot_mode_reads_a_sample_identity()
 
 } // namespace
 
+// Decision 0056: the archive's device attached otherwise. Known by its own
+// serial: no question, FULL verify goes on with the program's confirmation, no
+// relocation beside the notice; with no serial of it recorded, FULL verify
+// first shows what the device reports, relocation beside it; another serial
+// is a relocation's, as before. SAMPLE DATA ONLY: every device and serial is
+// made up.
+void archives_know_a_device_by_its_own_serial()
+{
+    const Text chinese(Language::TraditionalChinese);
+    const auto status = status_of(archive, recorded_carrier());
+    auto read = read_with(enclosed_device("SAMPLE-OWN-SERIAL-1", "sata"));
+    read.confirmed_devices[archive] = confirmed_device;
+    const auto known = va::gui::own_serial_case(&read, status, IdentityShown::Recorded);
+    CHECK(known && known->confirmation.seen_by_system &&
+          known->confirmation.how == CarrierConfirmation::How::DeviceSerial && known->confirmation.device &&
+          known->confirmation.device->serial == "SAMPLE-OWN-SERIAL-1" &&
+          known->confirmation.enclosure_recorded == enclosure_recorded);
+    CHECK(!va::gui::own_serial_case(&read, status, IdentityShown::Sample));
+    CHECK(!va::gui::own_serial_case(&read, status_of(archive, recorded_carrier(), "RETIRED"), IdentityShown::Recorded));
+    CHECK(!va::gui::enclosure_case(&read, status, IdentityShown::Recorded));
+    CHECK(!va::gui::compare_case(&read, status, IdentityShown::Recorded));
+    const auto attached = va::gui::archive_attached(chinese, &read, status, IdentityShown::Recorded);
+    CHECK(attached.line && attached.line->state == va::gui::Attached::Migrated &&
+          attached.line->words == "裝置本身的序號相符，連接方式與記錄中的不同");
+    CHECK(known && attached.notice == known->seen.where +
+                                          " 上是這個封存的裝置：裝置本身的序號 SAMPLE-OWN-SERIAL-1 相符。完整驗證通過後，"
+                                          "會記下它現在的連接方式。");
+    CHECK(attached.known_by_serial && !attached.confirm_first && !attached.relocate_root);
+    CHECK(field(attached.fields, "序號") == "SAMPLE-ENCLOSURE-A（記錄中）・這次 SAMPLE-OWN-SERIAL-1（裝置本身的序號）");
+    CHECK(field(attached.fields, "目前的根目錄").starts_with("與記錄中的不同：連接方式不同（"));
+    const auto group = va::gui::details_device_fields(
+        chinese, va::gui::device_fields(chinese, status, IdentityShown::Recorded), attached);
+    CHECK(std::ranges::count(group, std::string("序號"), &va::gui::Field::name) == 1);
+    CHECK(va::gui::confirmed_running_notice(chinese, "ARCH-SAMPLE-47", known->confirmation) ==
+          "已確認是 ARCH-SAMPLE-47 的裝置（裝置本身的序號相符）。這次完整驗證通過之後，才會記下它現在的連接方式；"
+          "無論結果如何，歷程都會記錄這次的確認方式。");
+
+    // Through an enclosure that passes the device's own serial on: the same.
+    auto passing = read_with(enclosed_device("SAMPLE-OWN-SERIAL-1", "usb"));
+    passing.confirmed_devices[archive] = confirmed_device;
+    CHECK(va::gui::own_serial_case(&passing, status, IdentityShown::Recorded) &&
+          !va::gui::enclosure_case(&passing, status, IdentityShown::Recorded));
+
+    // Another serial: a relocation's, as before.
+    auto other = read_with(enclosed_device("SAMPLE-OWN-SERIAL-9", "sata"));
+    other.confirmed_devices[archive] = confirmed_device;
+    CHECK(!va::gui::own_serial_case(&other, status, IdentityShown::Recorded) &&
+          !va::gui::compare_case(&other, status, IdentityShown::Recorded));
+    const auto moved = va::gui::archive_attached(chinese, &other, status, IdentityShown::Recorded);
+    CHECK(!moved.confirm_first && !moved.known_by_serial && moved.relocate_root && moved.line &&
+          moved.line->words == "裝置與記錄中的不同");
+
+    // No serial of the device recorded: the operator compares; relocation
+    // stays beside the notice.
+    auto unknown = read_with(enclosed_device("SAMPLE-OWN-SERIAL-1", "sata"));
+    unknown.confirmed_devices[archive] = std::nullopt;
+    const auto compare = va::gui::compare_case(&unknown, status, IdentityShown::Recorded);
+    CHECK(compare && va::enclosure_serial(compare->now) == "SAMPLE-OWN-SERIAL-1");
+    CHECK(!va::gui::compare_case(&unknown, status, IdentityShown::Sample));
+    const auto asked = va::gui::archive_attached(chinese, &unknown, status, IdentityShown::Recorded);
+    CHECK(asked.confirm_first && asked.relocate_root && asked.line && asked.line->words == "裝置與記錄中的不同");
+    CHECK(asked.notice && asked.notice->contains("請對照裝置標籤上的序號"));
+    // Its history unread: told as before.
+    const auto unread = read_with(enclosed_device("SAMPLE-OWN-SERIAL-1", "sata"));
+    CHECK(!va::gui::compare_case(&unread, status, IdentityShown::Recorded) &&
+          !va::gui::own_serial_case(&unread, status, IdentityShown::Recorded));
+
+    // The question opens on What the device reports; It is the same device is
+    // the operator's confirmation of the device as the system reports it.
+    auto compared = facts(std::nullopt);
+    compared.attached_otherwise = true;
+    const va::gui::EnclosureFlow flow{EnclosureStep::DeviceRead, sample_device("SAMPLE-OWN-SERIAL-1"), std::nullopt};
+    const auto shown = va::gui::enclosure_dialog(chinese, compared, "/media/SAMPLE-ENC", flow, va::gui::SerialRead::NoReader);
+    CHECK(!shown.paragraphs.empty() && shown.paragraphs.front().contains("連接方式與記錄中的不同") &&
+          shown.paragraphs.front().contains("這是 ARCH-SAMPLE-47 的裝置嗎？"));
+    CHECK((ids(shown.answers) == std::vector<std::string>{"cancel", "other", "same"}));
+    const auto next = va::gui::answered(compared, flow, va::gui::enclosure_answer::same);
+    CHECK(next.then == EnclosureNext::Then::Verify && next.confirmation &&
+          next.confirmation->how == CarrierConfirmation::How::Operator && next.confirmation->seen_by_system &&
+          next.confirmation->device && next.confirmation->device->serial == "SAMPLE-OWN-SERIAL-1");
+
+    // Devices names it so under its volume.
+    const std::vector<va::ArchiveStatus> statuses{status};
+    const auto by_serial = va::gui::own_serial_cases(read, statuses, IdentityShown::Recorded);
+    CHECK((by_serial == std::vector<va::Uuid>{archive}));
+    CHECK(va::gui::own_serial_cases(read, statuses, IdentityShown::Sample).empty());
+    const std::vector<va::gui::ArchiveName> names{{archive, "ARCH-SAMPLE-47", "SAMPLE-ENCLOSED"}};
+    const auto cards = va::gui::device_cards(chinese, read, names, IdentityShown::Recorded, {}, {}, false, {},
+        va::gui::enclosure_cases(read, statuses, IdentityShown::Recorded), nullptr, by_serial);
+    CHECK(cards.size() == 1 && cards.front().volumes.size() == 1 &&
+          cards.front().volumes.front().archives.size() == 1 &&
+          cards.front().volumes.front().archives.front().title ==
+              "檔案系統屬於 ARCH-SAMPLE-47，裝置本身的序號相符，連接方式與記錄中的不同（已遷移）");
+}
+
+// Decision 0056, the screenshot mode's pictures of a device attached
+// otherwise: SAMPLE DATA alone, never what was recorded of the volume.
+void the_screenshot_mode_shows_a_device_attached_otherwise_as_sample()
+{
+    const Text chinese(Language::TraditionalChinese);
+    const auto status = status_of(archive, recorded_carrier());
+    // The volume of the sample folders seen on the sample device attached
+    // otherwise, as devices_poll.cpp reads it for those pictures.
+    const auto seen = volume("/media/SAMPLE-ENC", va::gui::sample_attached_otherwise_device());
+    const std::vector<va::ArchiveCandidate> candidates{candidate(archive, recorded_carrier(), "Photos")};
+    auto read = va::gui::attached_read({}, {}, candidates, true, std::nullopt, true, {seen}, true);
+    CHECK(read.attached_otherwise && read.archives.size() == 1 &&
+          read.archives.front().result == va::MatchResult::Migrated);
+    // Devices lists the volume on that sample device, never on the recorded one.
+    CHECK(std::ranges::any_of(read.devices, [](const va::app::AttachedDevice& listed) {
+        return listed.device.serial == va::gui::sample_attached_otherwise_serial;
+    }));
+    CHECK(std::ranges::none_of(read.devices, [](const va::app::AttachedDevice& listed) {
+        return listed.device.serial == enclosure_recorded;
+    }));
+
+    // Known by its own serial: the sample identity for what was recorded.
+    read.confirmed_devices[archive] =
+        va::ConfirmedDevice{sample_device(va::gui::sample_attached_otherwise_serial), "2026-01-01T00:00:00Z", ""};
+    const auto known = va::gui::own_serial_case(&read, status, IdentityShown::Sample);
+    CHECK(known && known->confirmation.device &&
+          known->confirmation.device->serial == va::gui::sample_attached_otherwise_serial &&
+          known->confirmation.enclosure_recorded == "SAMPLE0001");
+    const auto attached = va::gui::archive_attached(chinese, &read, status, IdentityShown::Sample);
+    CHECK(attached.known_by_serial && attached.line &&
+          attached.line->words == "裝置本身的序號相符，連接方式與記錄中的不同");
+    CHECK(field(attached.fields, "序號") == "SAMPLE0001（記錄中）・這次 SAMPLE-OWN-SERIAL-02（裝置本身的序號）");
+    CHECK(attached.notice && !attached.notice->contains(enclosure_recorded));
+    CHECK(std::ranges::none_of(
+        attached.fields, [](const va::gui::Field& shown) { return shown.value.contains(enclosure_recorded); }));
+
+    // Knowing no device: the serial to compare, sample on both sides.
+    auto unknown = read;
+    unknown.confirmed_devices[archive] = std::nullopt;
+    const auto compare = va::gui::compare_case(&unknown, status, IdentityShown::Sample);
+    CHECK(compare && va::enclosure_serial(compare->now) == va::gui::sample_attached_otherwise_serial &&
+          va::enclosure_serial(compare->recorded) == "SAMPLE0001");
+    const auto asked = va::gui::archive_attached(chinese, &unknown, status, IdentityShown::Sample);
+    CHECK(asked.confirm_first && asked.line && asked.line->words == "裝置與記錄中的不同");
+    CHECK(field(asked.fields, "序號") == "SAMPLE0001（記錄中）・這次 SAMPLE-OWN-SERIAL-02");
+
+    // Outside those pictures the screenshot mode tells neither.
+    auto plain = read;
+    plain.attached_otherwise = false;
+    CHECK(!va::gui::own_serial_case(&plain, status, IdentityShown::Sample) &&
+          !va::gui::compare_case(&plain, status, IdentityShown::Sample));
+}
+
 void enclosure_flow_tests()
 {
+    archives_know_a_device_by_its_own_serial();
+    the_screenshot_mode_shows_a_device_attached_otherwise_as_sample();
     the_window_keeps_a_read_while_the_device_is_the_same();
     a_read_that_gave_nothing_says_why();
     archives_ask_first_behind_another_enclosure();

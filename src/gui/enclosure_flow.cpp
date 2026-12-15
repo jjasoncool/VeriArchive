@@ -192,6 +192,12 @@ std::string confirmed_running_notice(
     const app::Text& text, const std::string& label, const CarrierConfirmation& confirmation)
 {
     const auto how = app::confirmation_words(text, confirmation);
+    // Decision 0056: attached otherwise, no enclosure is what changed.
+    if (confirmation.seen_by_system) {
+        return text.format("Confirmed as the device of {} ({}). Only once this FULL verify passes is how it is "
+                           "attached now recorded; whatever the result, the history records how it was confirmed.",
+            label, how);
+    }
     // A serial that the operator compared with the label is the archive's
     // confirmed device once it passes; one that matched is so already.
     if (confirmation.how == CarrierConfirmation::How::Operator && confirmation.device &&

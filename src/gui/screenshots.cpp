@@ -40,11 +40,20 @@
 // identity reader (sample_device_identity_helper), which answers with a fixed
 // sample identity and never asks Windows for administrator permission.
 //
-// No picture shows the enclosure question of a FULL verify: the sample
-// archives are folders on this computer's own volume, which identity matching
-// finds as recorded (MATCH). The question needs an archive's carrier seen
-// behind another enclosure, which only a made-up identity could give, and the
-// window behind the dialog would then show the archive attached as recorded.
+// No picture shows the enclosure question of a FULL verify (decision 0047):
+// the sample archives are folders on this computer's own volume, which
+// identity matching finds as recorded (MATCH). The question needs an
+// archive's carrier seen behind another enclosure, which only a made-up
+// identity could give, and the window behind the dialog would then show the
+// archive attached as recorded.
+//
+// The last two pictures show a device attached otherwise (decision 0056): the
+// tour has the reads of the attached devices see the volume of the sample
+// folders on a sample device attached otherwise
+// (sample_attached_otherwise_device, SAMPLE DATA), which archive B knows by
+// its own serial and the other sample archives know as no device of theirs.
+// Archives then shows them so, the window and the dialog alike, with the
+// sample identity for what was recorded; nothing is verified there.
 #include "gui/gui_app.h"
 
 #include "common/utf8.h"
@@ -632,6 +641,60 @@ public:
                     open_popover(open_list(state_.settings_page.language));
                 },
                 {}},
+            // Decision 0056: the volume of the sample folders seen on the
+            // sample device attached otherwise (SAMPLE DATA), which archive B
+            // knows by its own serial: Archives with B selected, its details
+            // saying that FULL verify goes on at once; the other sample
+            // archives' rows say that their device differs.
+            {"13-attached-otherwise.png",
+                [this] {
+                    state_.sample_attached_otherwise = copy_;
+                    show("archives");
+                    select(copy_);
+                    read_devices(state_, DevicesReadWhy::Refresh);
+                },
+                {},
+                [this] {
+                    if (!devices_read()) {
+                        return false;
+                    }
+                    const auto* read = attached_now(state_);
+                    return read && read->attached_otherwise;
+                },
+                [this] {
+                    const auto* read = attached_now(state_);
+                    if (!own_serial_case(read, status_of(copy_), state_.identity_shown)) {
+                        throw std::runtime_error("archive " + copy_ + " is not known by its own serial");
+                    }
+                    if (!compare_case(read, status_of(reference_), state_.identity_shown)) {
+                        throw std::runtime_error("archive " + reference_ + " is not offered the serial to compare");
+                    }
+                    // Its details as that read tells them.
+                    select(copy_);
+                }},
+            // FULL verify of archive A there, as its details' Confirm and
+            // FULL verify... starts it: the serial that the sample device
+            // reports, for the operator to compare with its label; not
+            // answered, so nothing is verified.
+            {"14-compare-serial.png",
+                [this] {
+                    show("archives");
+                    select(reference_);
+                    verify_archive(state_, reference_, VerifyChoice::Full);
+                    if (!state_.enclosure_dialog.dialog || state_.jobs.active()) {
+                        throw std::runtime_error("FULL verify of archive " + reference_ +
+                                                 " did not show the serial to compare");
+                    }
+                },
+                {}},
+            // Then the dialog closed, unanswered, and the reads as before (no
+            // picture).
+            {"",
+                [this] {
+                    close_dialogs(state_);
+                    state_.sample_attached_otherwise.reset();
+                },
+                {}},
         };
         // The pictures show the window at the size the user guide expects.
         gtk_window_unmaximize(state_.window);
@@ -780,6 +843,19 @@ private:
             return false;
         }
         return true;
+    }
+
+    // What Archives knows of `archive`; it must be listed.
+    const ArchiveStatus& status_of(const Uuid& archive) const
+    {
+        const auto& statuses = state_.archives_page.statuses;
+        const auto found = std::ranges::find(statuses, archive, [](const ArchiveStatus& status) {
+            return status.archive.archive_uuid;
+        });
+        if (found == statuses.end()) {
+            throw std::runtime_error("archive " + archive + " is not in Archives");
+        }
+        return *found;
     }
 
     // Selects `archive` in Archives; it must be listed.

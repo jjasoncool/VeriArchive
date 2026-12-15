@@ -71,6 +71,17 @@ std::vector<SampleVolume> sample_volumes();
 inline constexpr const char* sample_own_serial = "SAMPLE-OWN-SERIAL-01";
 std::unique_ptr<IDeviceIdentityHelper> sample_device_identity_helper();
 
+// Decision 0056: the device that the screenshot mode's last pictures show the
+// volume of the sample archives' folders on, attached otherwise than
+// recorded: SAMPLE DATA, never a device of this computer, reporting its own
+// serial as a device attached on SATA does (model SAMPLE-OWN-MODEL, serial
+// SAMPLE-OWN-SERIAL-02, WWN SAMPLE-OWN-WWN-02, bus sample-sata, 1.0 TiB like
+// the sample identity, healthy). One sample archive knows it as its confirmed
+// device, so Archives shows that archive known by its own serial and the
+// others, which know no serial of their device, with the serial to compare.
+inline constexpr const char* sample_attached_otherwise_serial = "SAMPLE-OWN-SERIAL-02";
+PhysicalDeviceInfo sample_attached_otherwise_device();
+
 // The computer that recorded a run (VerifyRunRecord::host), as a view shows
 // it: Sample, SAMPLE-HOST, since the name of the computer that takes the
 // published pictures is no more sample data than its volumes are; nothing

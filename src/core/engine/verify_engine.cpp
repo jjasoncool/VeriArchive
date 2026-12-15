@@ -396,6 +396,12 @@ std::optional<std::string> why_no_carrier_revision(const VerifyOutcome& outcome)
 // (decision 0047), naming how it was confirmed.
 std::string confirmation_note(const CarrierConfirmation& confirmation)
 {
+    // Decision 0056: the device as the system reports it, attached otherwise.
+    if (confirmation.seen_by_system) {
+        return confirmation.how == CarrierConfirmation::How::DeviceSerial
+                   ? "attached otherwise, same device by its serial"
+                   : "attached otherwise, confirmed by the operator after comparing the device's serial";
+    }
     if (confirmation.how == CarrierConfirmation::How::DeviceSerial) {
         return "enclosure changed, same device by its serial";
     }
@@ -414,12 +420,17 @@ std::string confirmation_note(const CarrierConfirmation& confirmation)
 // verification that adds no chunk hashes; a device_serial confirmation only
 // with the device's serial of the archive's confirmed device. Nothing: it
 // stops as every MIGRATED does (exit 12); a refusal: it stops so, saying why.
+//
+// Decision 0056: a confirmation of the device as the system reports it
+// (seen_by_system) is taken wherever the carrier is MIGRATED, an enclosure
+// changed or not, for the device seen now only; by the operator, never where
+// the archive's confirmed device is another.
 std::expected<std::optional<RecordedConfirmation>, VerifyStop> going_on_past_the_enclosure(VerifyServices& services,
     const std::optional<CarrierConfirmation>& offered, const std::optional<ResumePoint>& resume,
     const std::optional<std::string>& resume_run, std::uint64_t adding, const ArchiveCandidate& recorded,
     const VolumeInfo& now, const MatchOutcome& identity)
 {
-    if (!offered || !enclosure_changed(recorded.identity, now)) {
+    if (!offered || !(enclosure_changed(recorded.identity, now) || offered->seen_by_system)) {
         return std::optional<RecordedConfirmation>{};
     }
     auto& store = services.store;
@@ -500,11 +511,31 @@ std::expected<std::optional<RecordedConfirmation>, VerifyStop> going_on_past_the
                            " through another enclosure");
         }
     }
+    if (offered->seen_by_system) {
+        const auto* seen = now.devices.size() == 1 ? &now.devices.front() : nullptr;
+        if (!offered->device || !seen || !serials_equal(offered->device->serial, seen->serial)) {
+            return refused("the confirmation names the device " +
+                           (offered->device ? offered->device->serial : std::string("(none)")) +
+                           ", which is not the device seen now; confirm it again");
+        }
+        if (offered->how == CarrierConfirmation::How::Operator && !resume) {
+            const auto confirmed = read_confirmed_device(store, uuid, &recorded.identity);
+            if (!confirmed) {
+                return std::unexpected(VerifyStop{VerifyStop::Kind::Repository, confirmed.error().message,
+                    identity, {}, std::nullopt});
+            }
+            if (*confirmed && !same_device_identity(*offered->device, (*confirmed)->device)) {
+                return refused("the device's own serial " + offered->device->serial + " is not the serial " +
+                               (*confirmed)->device.serial + " of the device of archive " + uuid +
+                               ": it is another device");
+            }
+        }
+    }
     if (offered->how == CarrierConfirmation::How::DeviceSerial && !resume) {
         if (!offered->device) {
             return refused("a confirmation by the device's serial names no device");
         }
-        const auto confirmed = read_confirmed_device(store, uuid);
+        const auto confirmed = read_confirmed_device(store, uuid, &recorded.identity);
         if (!confirmed) {
             return std::unexpected(VerifyStop{VerifyStop::Kind::Repository, confirmed.error().message, identity,
                 {}, std::nullopt});
@@ -786,6 +817,16 @@ std::expected<VerifyOutcome, VerifyStop> verify_full(
         // it holds the archive's device, the verification goes on; every
         // other MIGRATED stops, naming relocation.
         const auto recorded = std::ranges::find(candidates, identity.archives.front(), &ArchiveCandidate::archive_uuid);
+        // Decision 0056: by its uuid, where nothing was offered, the program
+        // confirms the carrier itself where it sees the archive's confirmed
+        // device by its own serial, however it is attached.
+        if (recorded != candidates.end() && !resume && request.archive_uuid && !offered) {
+            const auto known = read_confirmed_device(store, recorded->archive_uuid, &recorded->identity);
+            if (!known) {
+                return stop(VerifyStop::Kind::Repository, known.error().message);
+            }
+            offered = confirmation_by_the_program(recorded->identity, located->volume, *known);
+        }
         if (recorded != candidates.end()) {
             auto going_on = going_on_past_the_enclosure(
                 services, offered, resume, request.resume_run, adding, *recorded, located->volume, identity);

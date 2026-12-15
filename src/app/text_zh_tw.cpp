@@ -491,6 +491,9 @@ constexpr CatalogEntry entries[] = {
     // engine sentence).
     {"new enclosure recorded: revision {} records it ({})", "已記下新的外接盒：由版次 {} 記錄（{}）"},
     {"new enclosure not recorded: {}", "未記下新的外接盒：{}", Match::Cause},
+    // ... and of a device attached otherwise, known by its serial (decision 0056).
+    {"new carrier recorded: revision {} records it ({})", "已記下新的載體：由版次 {} 記錄（{}）"},
+    {"new carrier not recorded: {}", "未記下新的載體：{}", Match::Cause},
     // src/cli/archive_commands.cpp
     {"Last verify: never", "上次驗證：從未執行"},
     {"Last FULL verify: never", "上次完整驗證：從未執行"},
@@ -582,6 +585,10 @@ constexpr CatalogEntry entries[] = {
     {"enclosure changed, same device by its serial", "外接盒已更換，裝置本身的序號相符"},
     {"enclosure changed, confirmed by the operator after reading the device's serial", "外接盒已更換，讀取序號後由您確認"},
     {"enclosure changed, confirmed by the operator without the serial", "外接盒已更換，由您確認、未讀序號"},
+    // ... and of a device attached otherwise (decision 0056).
+    {"attached otherwise, same device by its serial", "連接方式已改變，裝置本身的序號相符"},
+    {"attached otherwise, confirmed by the operator after comparing the device's serial",
+        "連接方式已改變，對照序號後由您確認"},
     {"several archives start with {}", "有多個封存以 {} 開頭"},
     {"no archive {}", "找不到封存 {}"},
     {"usage: archive list | show <uuid> | retire <uuid> [--confirm] | relocate <uuid> <root_path> "
@@ -947,6 +954,32 @@ constexpr CatalogEntry entries[] = {
     {"not as recorded: another enclosure ({})", "與記錄中的不同：外接盒不同（{}）", Match::FormatOnly},
     {"Enclosure serial", "外接盒的序號"},
     {"{} (recorded), now {}", "{}（記錄中）・這次 {}", Match::FormatOnly},
+    // Decision 0056: an archive whose device is seen attached otherwise:
+    // known by its own serial, or with no serial recorded to compare with.
+    {"Same device by its own serial, attached otherwise", "裝置本身的序號相符，連接方式與記錄中的不同"},
+    {"{} holds this archive's device: its own serial {} matches. Once FULL verify passes, how it is attached now is "
+     "recorded.",
+        "{} 上是這個封存的裝置：裝置本身的序號 {} 相符。完整驗證通過後，會記下它現在的連接方式。", Match::FormatOnly},
+    {"This archive's device is attached otherwise than recorded, and its own serial matches: FULL verify reads it in "
+     "full and, once it passes, records how it is attached now.",
+        "這個封存的裝置連接方式與記錄中的不同，而裝置本身的序號相符：「完整驗證」會完整讀取它，通過後記下它現在的連接"
+        "方式。"},
+    {"not as recorded: attached otherwise ({})", "與記錄中的不同：連接方式不同（{}）", Match::FormatOnly},
+    {"{} (recorded), now {} (the device's own)", "{}（記錄中）・這次 {}（裝置本身的序號）", Match::FormatOnly},
+    {"The filesystem of this archive is on another device at {}. If it is this archive's device attached otherwise, "
+     "FULL verify first shows the serial it reports, for you to compare with the one on the device's label.",
+        "這個封存的檔案系統在 {} 的另一個裝置上。如果那是這個封存的裝置、只是連接方式不同，「完整驗證」會先顯示它回報的"
+        "序號，請對照裝置標籤上的序號。",
+        Match::FormatOnly},
+    {"The filesystem of this archive is on another device than the one recorded: FULL verify asks first whether it is "
+     "the same device.",
+        "這個封存的檔案系統在記錄以外的另一個裝置上：「完整驗證」會先請您確認是不是同一個裝置。"},
+    {"{} is attached otherwise than recorded", "{} 的連接方式與記錄中的不同", Match::FormatOnly},
+    {"Confirmed as the device of {} ({}). Only once this FULL verify passes is how it is attached now recorded; "
+     "whatever the result, the history records how it was confirmed.",
+        "已確認是 {} 的裝置（{}）。這次完整驗證通過之後，才會記下它現在的連接方式；無論結果如何，歷程都會記錄這次的確認"
+        "方式。",
+        Match::FormatOnly},
     // ... and while the verification that went on with a confirmation
     // waits or works (src/gui/enclosure_flow.cpp).
     {"Confirmed as the device of {} ({}). Only once this FULL verify passes is the new enclosure {} recorded; "
@@ -984,6 +1017,8 @@ constexpr CatalogEntry entries[] = {
         "檔案系統屬於 {}，但裝置與記錄中的不同（已遷移）", Match::FormatOnly},
     {"The filesystem belongs to {}, but the enclosure differs from the one recorded (MIGRATED)",
         "檔案系統屬於 {}，但外接盒與記錄中的不同（已遷移）", Match::FormatOnly},
+    {"The filesystem belongs to {}; the device's own serial matches, attached otherwise (MIGRATED)",
+        "檔案系統屬於 {}，裝置本身的序號相符，連接方式與記錄中的不同（已遷移）", Match::FormatOnly},
     {"Register this volume", "註冊這個磁碟區"},
     {"Being registered: {}", "正在註冊 {}", Match::FormatOnly},
     // The device's own serial behind its enclosure (decision 0047), read
@@ -1636,6 +1671,18 @@ constexpr CatalogEntry entries[] = {
      "serial recorded.",
         "回答「是」之後會完整驗證一次。無論結果如何，歷程都會記錄這次是讀取序號後由您確認；驗證通過之後，才會記下新的"
         "外接盒與裝置本身的序號。"},
+    // Decision 0056: the same step for a device attached otherwise, whose
+    // serial the system reports.
+    {"{} records no serial of the device itself, and this device is attached otherwise than recorded. Compare the "
+     "serial it reports with the serial on the device's label: is this the device of {}?",
+        "{} 沒有記錄裝置本身的序號，而這個裝置的連接方式與記錄中的不同。請將它回報的序號與裝置外殼標籤上的序號對照："
+        "這是 {} 的裝置嗎？",
+        Match::FormatOnly},
+    {"Once you answer yes, it is verified in full once. Whatever the result, the history records that you confirmed "
+     "it by its serial; only when the verification passes is how it is attached now recorded, with the device's own "
+     "serial.",
+        "回答「是」之後會完整驗證一次。無論結果如何，歷程都會記錄這次是對照序號後由您確認；驗證通過之後，才會記下它現在"
+        "的連接方式與裝置本身的序號。"},
     {"This is not the device of {}", "這不是 {} 的裝置", Match::FormatOnly},
     {"Its filesystem is that of {} (the same filesystem ID), but the device differs: most likely a sector-by-sector "
      "clone. You can register it as another archive (a copy of {}), then compare the two with Compare.",
@@ -1650,9 +1697,12 @@ constexpr CatalogEntry entries[] = {
     {"confirmed by you, serial not read", "由您確認、未讀序號"},
     {"MIGRATED: the enclosure differs from the one recorded ({})", "已遷移：外接盒與記錄中的不同（{}）",
         Match::FormatOnly},
+    {"MIGRATED: attached otherwise ({})", "已遷移：連接方式與記錄中的不同（{}）", Match::FormatOnly},
     // ... and what the run recorded of the new carrier, in the window's report.
     {"New enclosure recorded: revision {} records it ({})", "已記下新的外接盒：由版次 {} 記錄（{}）"},
     {"New enclosure not recorded: {}", "未記下新的外接盒：{}", Match::Cause},
+    {"New carrier recorded: revision {} records it ({})", "已記下新的載體：由版次 {} 記錄（{}）"},
+    {"New carrier not recorded: {}", "未記下新的載體：{}", Match::Cause},
     // src/gui/enclosure_dialog.cpp, src/gui/enclosure_flow.cpp,
     // src/gui/device_reads.cpp: the dialog that FULL verify of an archive
     // behind another enclosure opens first (decision 0047), its answers, a
@@ -2124,6 +2174,8 @@ constexpr CatalogEntry entries[] = {
         "封存 {} 沒有已確認的裝置可與序號 {} 比對；只能由您確認"},
     {"the device's own serial {} is not the serial {} of the device of archive {}: it is another device",
         "裝置本身的序號 {0} 與封存 {2} 的裝置序號 {1} 不同：這是另一個裝置"},
+    {"the confirmation names the device {}, which is not the device seen now; confirm it again",
+        "確認的裝置是 {}，不是現在看到的裝置；請重新確認"},
     {"this volume is the carrier of archive {} as recorded, so it is not taken for the device of archive {}; verify "
         "archive {}, or attach the device of archive {} through another enclosure",
         "這個磁碟區是封存 {0} 記錄中的載體，所以不會當成封存 {1} 的裝置；請驗證封存 {2}，或把封存 {3} 的裝置接在另一個"

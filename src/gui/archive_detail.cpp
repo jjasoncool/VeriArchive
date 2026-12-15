@@ -732,9 +732,11 @@ void show_details_attached(GuiState& state)
         }
     }
     if (const auto recorded = state.carriers_recorded.find(*state.archive_selected);
-        !confirmed && shown.confirm_first && recorded != state.carriers_recorded.end()) {
+        !confirmed && (shown.confirm_first || shown.known_by_serial) && recorded != state.carriers_recorded.end()) {
         shown.notice = app::carrier_line(text, recorded->second.carrier, true);
         shown.confirm_first = false;
+        shown.known_by_serial = false;
+        shown.relocate_root.reset();
         shown.verify_tooltip.reset();
         shown.fields.clear();
         shown.enclosure_recorded.clear();
@@ -746,18 +748,23 @@ void show_details_attached(GuiState& state)
     }
 
     // The notice: not attached, dim; not as recorded, in the colour of
-    // warnings, which FULL verify by the archive's UUID then refuses.
+    // warnings, which FULL verify by the archive's UUID then refuses or asks
+    // about first; its carrier confirmed, dim too, with its drive: while its
+    // verification goes on, once it recorded the new carrier, and its device
+    // known by its own serial (decision 0056), which FULL verify confirms by
+    // itself, asking nothing.
     keep_focus_from(state, page.attached_notice);
     while (GtkWidget* child = gtk_widget_get_first_child(page.attached_notice)) {
         gtk_box_remove(GTK_BOX(page.attached_notice), child);
     }
     page.attached_words = nullptr;
     if (shown.notice && (shown.line || confirmed)) {
-        const bool here_not = confirmed || shown.line->state == Attached::Nowhere;
+        const bool known = confirmed || shown.known_by_serial;
+        const bool calm = known || shown.line->state == Attached::Nowhere;
         GtkWidget* notice =
-            here_not ? line_box("va-neutral", confirmed ? "drive-harddisk-usb-symbolic" : "drive-harddisk-symbolic",
-                           "dim-label")
-                     : line_box("va-warning", "dialog-warning-symbolic", "warning");
+            calm ? line_box("va-neutral", known ? "drive-harddisk-usb-symbolic" : "drive-harddisk-symbolic",
+                       "dim-label")
+                 : line_box("va-warning", "dialog-warning-symbolic", "warning");
         page.attached_words = words_label(*shown.notice, nullptr, true);
         // It holds a command to copy, with a uuid and a root, which a hyphen
         // that Pango adds where it breaks a line would read as part of.

@@ -25,7 +25,8 @@ CarrierConfirmation confirmation_by_serial(const EnclosureFacts& facts, const De
 
 CarrierConfirmation confirmation_by_operator(const EnclosureFacts& facts, const std::optional<DeviceIdentity>& read)
 {
-    return CarrierConfirmation{CarrierConfirmation::How::Operator, read, facts.enclosure_recorded, facts.enclosure_now};
+    return CarrierConfirmation{CarrierConfirmation::How::Operator, read, facts.enclosure_recorded, facts.enclosure_now,
+        facts.attached_otherwise && read.has_value()};
 }
 
 std::string enclosure_question_title(const Text& text, const std::string& where)
@@ -112,6 +113,16 @@ std::string device_read_title(const Text& text)
 
 std::vector<std::string> device_read_body(const Text& text, const EnclosureFacts& facts)
 {
+    // Decision 0056: attached otherwise, as the system reports the device.
+    if (facts.attached_otherwise) {
+        return {text.format("{} records no serial of the device itself, and this device is attached otherwise than "
+                            "recorded. Compare the serial it reports with the serial on the device's label: is this "
+                            "the device of {}?",
+                    facts.label, facts.label),
+            text("Once you answer yes, it is verified in full once. Whatever the result, the history records that "
+                 "you confirmed it by its serial; only when the verification passes is how it is attached now "
+                 "recorded, with the device's own serial.")};
+    }
     return {text.format("{} records no serial of the device itself, so VeriArchive cannot tell by itself. Compare it "
                         "with the serial on the device's label: is this the device of {}, only in another enclosure?",
                 facts.label, facts.label),
@@ -153,6 +164,10 @@ std::string confirmation_words(const Text& text, const CarrierConfirmation& conf
 
 std::string confirmed_identity_words(const Text& text, const CarrierConfirmation& confirmation)
 {
+    // Decision 0056: the device as the system reports it, attached otherwise.
+    if (confirmation.seen_by_system) {
+        return text.format("MIGRATED: attached otherwise ({})", confirmation_words(text, confirmation));
+    }
     return text.format(
         "MIGRATED: the enclosure differs from the one recorded ({})", confirmation_words(text, confirmation));
 }
@@ -161,6 +176,21 @@ std::string carrier_line(const Text& text, const VerifyOutcome& outcome, bool se
 {
     if (!outcome.carrier_confirmed) {
         return {};
+    }
+    // Decision 0056: attached otherwise, not in another enclosure, the
+    // carrier is what changed.
+    const bool attached_otherwise = outcome.carrier_confirmed->confirmation.seen_by_system;
+    if (outcome.carrier_revision > 0 && attached_otherwise) {
+        const auto how = confirmation_words(text, outcome.carrier_confirmed->confirmation);
+        return sentence ? text.format("New carrier recorded: revision {} records it ({})", outcome.carrier_revision,
+                              how)
+                        : text.format("new carrier recorded: revision {} records it ({})", outcome.carrier_revision,
+                              how);
+    }
+    if (!outcome.carrier_not_recorded.empty() && attached_otherwise) {
+        const auto why = text(outcome.carrier_not_recorded);
+        return sentence ? text.format("New carrier not recorded: {}", why)
+                        : text.format("new carrier not recorded: {}", why);
     }
     if (outcome.carrier_revision > 0) {
         const auto how = confirmation_words(text, outcome.carrier_confirmed->confirmation);

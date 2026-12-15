@@ -415,7 +415,8 @@ void refresh_devices(GuiState& state)
                                   reader_available(state),
                                   state.device_reading ? state.device_reading->device_ref : std::string{},
                                   enclosure_cases(*read, state.archives_page.statuses, state.identity_shown),
-                                  smart_shown ? &state.smart_reads : nullptr)
+                                  smart_shown ? &state.smart_reads : nullptr,
+                                  own_serial_cases(*read, state.archives_page.statuses, state.identity_shown))
                             : std::vector<DeviceCard>{};
     // The same as drawn: the keyboard focus stays where it is.
     if (page.shown.has_value() == (read != nullptr) && (!read || *page.shown == cards)) {

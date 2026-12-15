@@ -19,6 +19,7 @@
 
 #include "app/attached_devices.h"
 #include "app/unfinished_operations.h"
+#include "common/time.h"
 #include "common/utf8.h"
 #include "core/engine/candidates.h"
 #include "platform/file_system.h"
@@ -55,16 +56,22 @@ struct DevicesResult {
 // latest manifests (load_candidate_pool, which leaves out those that cannot
 // be used), then the volumes and devices. In the screenshot mode, of this
 // computer's volumes only those of the sample archives' folders
-// (`sample_roots`) are read.
+// (`sample_roots`) are read; with `knows_otherwise`, for the screenshot
+// mode's pictures of a device attached otherwise (decision 0056), they are
+// seen on the sample device attached otherwise, which that sample archive
+// knows as its confirmed device and the others know as none (SAMPLE DATA).
 void read_attached(const std::optional<RepositoryLayout>& layout, bool sample,
-    const std::vector<std::filesystem::path>& sample_roots, DevicesResult& result)
+    const std::vector<std::filesystem::path>& sample_roots, const std::optional<Uuid>& knows_otherwise,
+    DevicesResult& result)
 {
     std::vector<ArchiveCandidate> candidates;
     std::optional<std::string> unread;
+    std::optional<ArchiveStore> store;
     if (layout) {
-        if (auto store = ArchiveStore::open_read_only(*layout); !store) {
-            unread = store.error().message;
+        if (auto opened = ArchiveStore::open_read_only(*layout); !opened) {
+            unread = opened.error().message;
         } else {
+            store.emplace(std::move(*opened));
             const auto repository_files = platform::make_file_system_access();
             if (auto pool = load_candidate_pool(*store, *repository_files, *layout)) {
                 candidates = std::move(pool->candidates);
@@ -99,8 +106,30 @@ void read_attached(const std::optional<RepositoryLayout>& layout, bool sample,
                 own.push_back(std::move(*volume));
             }
         }
-        result.read = attached_read(
-            std::move(attached), used, candidates, layout.has_value(), std::move(unread), true, std::move(own));
+        // Decision 0056: those volumes as the sample device attached
+        // otherwise holds them, so that identity matching finds the sample
+        // archives there MIGRATED (their filesystem, another device).
+        const bool otherwise = knows_otherwise.has_value();
+        if (otherwise) {
+            for (auto& volume : own) {
+                volume.devices = {sample_attached_otherwise_device()};
+            }
+        }
+        result.read = attached_read(std::move(attached), used, candidates, layout.has_value(), std::move(unread), true,
+            std::move(own), otherwise);
+        if (otherwise) {
+            const auto device = sample_attached_otherwise_device();
+            for (const auto& attachment : result.read->archives) {
+                if (attachment.result != MatchResult::Migrated || attachment.places.size() != 1) {
+                    continue;
+                }
+                result.read->confirmed_devices[attachment.archive_uuid] =
+                    attachment.archive_uuid == *knows_otherwise
+                        ? std::optional(ConfirmedDevice{
+                              DeviceIdentity{device.model, device.serial, device.wwn}, current_timestamp(), ""})
+                        : std::nullopt;
+            }
+        }
         return;
     }
     auto attached = app::attached_devices(*media);
@@ -115,6 +144,24 @@ void read_attached(const std::optional<RepositoryLayout>& layout, bool sample,
         used.push_back(volume.mount_point.empty() ? std::nullopt : app::volume_used_bytes(volume.mount_point));
     }
     result.read = attached_read(std::move(*attached), used, candidates, layout.has_value(), std::move(unread));
+    // Decision 0056: the confirmed device of each archive found MIGRATED at
+    // one root, with its latest revision's carrier, which tells whether its
+    // device is known by its own serial there.
+    if (store) {
+        for (const auto& attachment : result.read->archives) {
+            if (attachment.result != MatchResult::Migrated || attachment.places.size() != 1) {
+                continue;
+            }
+            const auto candidate =
+                std::ranges::find(candidates, attachment.archive_uuid, &ArchiveCandidate::archive_uuid);
+            if (candidate == candidates.end()) {
+                continue;
+            }
+            if (auto known = read_confirmed_device(*store, attachment.archive_uuid, &candidate->identity)) {
+                result.read->confirmed_devices[attachment.archive_uuid] = std::move(*known);
+            }
+        }
+    }
 }
 
 // On the main thread: takes a read's result and shows it.
@@ -244,13 +291,14 @@ void read_devices(GuiState& state, DevicesReadWhy why)
     const auto layout = state.session ? std::optional(state.session->context.repo) : std::nullopt;
     const bool sample = state.identity_shown == IdentityShown::Sample;
     auto sample_roots = sample ? sample_roots_of(state) : std::vector<std::filesystem::path>{};
+    const auto knows_otherwise = sample ? state.sample_attached_otherwise : std::nullopt;
     poll.busy = true;
     poll.started = now;
     try {
-        poll.thread = std::thread(
-            [result = std::move(result), layout, sample, sample_roots = std::move(sample_roots), now]() mutable {
+        poll.thread = std::thread([result = std::move(result), layout, sample, sample_roots = std::move(sample_roots),
+                                      knows_otherwise, now]() mutable {
                 try {
-                    read_attached(layout, sample, sample_roots, *result);
+                    read_attached(layout, sample, sample_roots, knows_otherwise, *result);
                 } catch (const std::exception& error) {
                     log_failure(std::string("exception while reading the attached devices: ") + error.what());
                     result->read.reset();
