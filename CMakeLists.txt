@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.28)
 
-project(VeriArchive VERSION 1.3.4 LANGUAGES C CXX)
+project(VeriArchive VERSION 1.3.5 LANGUAGES C CXX)
 
 include(CTest)
 option(VERIARCHIVE_ALLOW_NONBASELINE_TOOLCHAIN "Allow local, non-release toolchain checks" OFF)
