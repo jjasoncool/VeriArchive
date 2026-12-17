@@ -38,6 +38,10 @@ std::filesystem::path config_file_path(const RepositoryOptions& options);
 // keeps the value as stored. A new pin inside the config file's folder is
 // stored relative to it ("data" in a portable install), so the program folder
 // can be moved or copied; any other pin is stored as an absolute path.
+// Where nothing is pinned, an open that is no init takes the complete
+// repository already where the first run would make one, and pins it as an
+// init would (context.found_repository, decision 0057); finding none, it
+// fails: "No repository configured".
 std::expected<AppContext, IoError> resolve_repository(
     const RepositoryOptions& options,
     const RepositoryProbes& probes);
@@ -49,6 +53,12 @@ std::expected<AppContext, IoError> resolve_repository(
 // already is opened (open_repository, `today`).
 std::expected<void, IoError> initialise_repository(
     AppContext& context, IFileWriter& writer, std::chrono::year_month_day today);
+// The last step of an init (decision 0011), and of the open of a repository
+// found where the first run would make it (decision 0057): the pin, with its
+// record of the repository's uuid (R-83 step 5), written into the config
+// file. Only where context.pins_repository: `repo init --repository P` beside
+// an existing pin leaves that pin and its record as they are (decision 0037).
+std::expected<void, IoError> pin_repository(AppContext& context, IFileWriter& writer);
 // How long an open waits for the write lock that upgrading the repository's
 // database takes while another connection holds it (decision 0032): each try
 // as long as a statement waits (busy_timeout); then, while the database stays

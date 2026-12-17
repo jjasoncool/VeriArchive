@@ -29,6 +29,11 @@ struct AppContext {
     // does initialise_repository write the pin, with the repository's uuid as
     // the pin's record, into the config file (decision 0037).
     bool pins_repository = false;
+    // Set by resolve_repository when nothing is pinned and an open that is no
+    // init finds a complete repository where the first run would make one
+    // (decision 0057): the open then opens it and pins it as an init would,
+    // and says so once.
+    bool found_repository = false;
     // Non-empty when the pinned repository's uuid differs from the uuid
     // recorded in the config (R-83 step 5, decision 0037); the user interface
     // shows a warning. A repository chosen with --repository or

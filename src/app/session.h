@@ -91,6 +91,12 @@ std::optional<int> schema_upgrade_ahead(const SessionOptions& options);
 // sentence, translated where it is shown.
 std::string schema_upgrade_note(const SchemaUpgrade& upgrade);
 
+// What people are told once where an open found the repository where the
+// first run would make it, and pinned it (decision 0057): that repository's
+// RepositoryRoot, and the config file that now remembers it. An English
+// sentence, translated where it is shown.
+std::string found_repository_note(const AppContext& context);
+
 // Where each copy of the repository database kept before an upgrade is
 // (decision 0032), as Settings and `repo info` show it for as long as the
 // copy is in RepositoryRoot (copies_before_upgrade), and not only once, at

@@ -398,6 +398,17 @@ void translation_tests()
           "升級前的資料庫副本保存在 K:/SAMPLE/data/veriarchive-schema-1-before-upgrade-2026-10-17.db");
     CHECK(chinese.format("Note: {}", chinese(note)).starts_with("附註：儲存庫資料庫已從結構描述版本 1 升級到 3"));
     CHECK(english.format("note: {}", english(note)) == "note: " + note);
+    // The note of a repository found where the first run would make it
+    // (decision 0057), on sample paths.
+    va::AppContext found;
+    found.repo.root = std::filesystem::path("K:/SAMPLE/bin/data");
+    found.config_file = std::filesystem::path("K:/SAMPLE/bin/config.json");
+    const auto found_note = va::app::found_repository_note(found);
+    CHECK(found_note == "opened the repository found at K:/SAMPLE/bin/data and remembered it in the config file "
+                        "K:/SAMPLE/bin/config.json");
+    CHECK(chinese.format("Note: {}", chinese(found_note)) ==
+          "附註：已開啟在 K:/SAMPLE/bin/data 找到的儲存庫，並記錄在設定檔 K:/SAMPLE/bin/config.json 中");
+    CHECK(english.format("note: {}", english(found_note)) == "note: " + found_note);
     CHECK(chinese("cannot keep a copy of the repository database at K:/SAMPLE/data/veriarchive-schema-2-before-"
                   "upgrade-2026-10-17.db before upgrading it from schema version 2 to 3, so the repository was not "
                   "upgraded: database or disk is full") ==

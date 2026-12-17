@@ -7,6 +7,7 @@
 #include "common/uuid.h"
 #include "core/write_file.h"
 #include "platform/file_writer.h"
+#include "platform/platform_services.h"
 
 #include <algorithm>
 #include <chrono>
@@ -333,6 +334,152 @@ void init_run_again_pins_a_complete_repository()
         CHECK(pinned && pinned->repo_selected_by == "pinned" && va::open_repository(*pinned, test::today));
         CHECK(pinned && pinned->repository_uuid == first->repository_uuid);
     }
+}
+
+// Decision 0057: nothing pinned, and a complete repository already where the
+// first run would make it, as when a new version is unzipped into a new folder
+// and the old folder's data is put into it without config.json (sample data in
+// a temporary folder). An open that is no init opens it and pins it as an init
+// would, and the next open finds it pinned; the rebuild of its index pins it
+// too.
+void a_repository_found_where_the_first_run_makes_it_is_opened()
+{
+    TemporaryDirectory temporary("found-portable");
+    auto options = make_options(temporary.path());
+    const auto writer = va::platform::make_file_writer();
+    auto made = va::resolve_repository(options, always_writable_local);
+    CHECK(made && va::initialise_repository(*made, *writer, test::today));
+    if (!made) {
+        return;
+    }
+    const auto config_file = options.executable_dir / "config.json";
+    CHECK(made->config_file == config_file);
+    for (const bool rebuild : {false, true}) {
+        // Only data is in the new folder: its config file is not.
+        std::filesystem::remove(config_file);
+        options.initialise = false;
+        auto found = va::resolve_repository(options, always_writable_local);
+        CHECK(found.has_value());
+        if (!found) {
+            return;
+        }
+        CHECK(found->found_repository && found->pins_repository);
+        CHECK(found->repo_selected_by == "first-run:exe-dir");
+        CHECK(found->repo.root == (options.executable_dir / "data").lexically_normal());
+        CHECK(found->config_file == config_file);
+        if (rebuild) {
+            CHECK(va::open_repository_to_rebuild(*found, test::today) && va::pin_repository(*found, *writer));
+        } else {
+            CHECK(va::initialise_repository(*found, *writer, test::today));
+        }
+        CHECK(found->repository_uuid == made->repository_uuid);
+        CHECK(stored_pin(config_file) == "data");
+        const auto saved = va::read_config(config_file);
+        CHECK(saved && *saved && (*saved)->last_repository_uuid == made->repository_uuid);
+
+        auto pinned = va::resolve_repository(options, always_writable_local);
+        CHECK(pinned && pinned->repo_selected_by == "pinned");
+        CHECK(pinned && !pinned->found_repository && !pinned->pins_repository);
+        CHECK(pinned && va::open_repository(*pinned, test::today));
+        CHECK(pinned && pinned->repository_uuid == made->repository_uuid);
+    }
+}
+
+// Decision 0057: where the program folder cannot be written, the first run
+// makes the repository in the home folder, so one there is found and pinned in
+// the user config file. While the program folder can be written, the first
+// run would make <exe>/data: the one at home is not taken up, and the probe of
+// <exe>/data leaves no folder behind.
+void a_repository_found_at_home_only_where_the_program_folder_cannot_be_written()
+{
+    TemporaryDirectory temporary("found-home");
+    auto options = make_options(temporary.path());
+    options.initialise = false;
+    const auto home = options.user_home / "VeriArchive";
+    write_repository_metadata(home);
+    const va::RepositoryProbes only_home_writable{
+        [&home](const std::filesystem::path& path) { return path == home; },
+        [](const std::filesystem::path&) { return false; },
+    };
+
+    const auto found = va::resolve_repository(options, only_home_writable);
+    CHECK(found && found->found_repository && found->repo_selected_by == "first-run:home");
+    CHECK(found && found->repo.root == home.lexically_normal());
+    CHECK(found && found->config_file == options.user_config_dir / "config.json");
+    CHECK(found && found->config.repository == home.lexically_normal());
+
+    const va::RepositoryProbes real_probes{
+        va::platform::writable_directory,
+        [](const std::filesystem::path&) { return false; },
+    };
+    const auto not_found = va::resolve_repository(options, real_probes);
+    CHECK(!not_found && not_found.error().message == "No repository configured; run repo init first");
+    CHECK(!std::filesystem::exists(options.executable_dir / "data"));
+}
+
+// Decision 0057: a folder without a complete repository where the first run
+// would make one is no repository: nothing found, nothing changed there.
+void no_complete_repository_where_the_first_run_would_make_it_is_none()
+{
+    TemporaryDirectory temporary("found-none");
+    auto options = make_options(temporary.path());
+    options.initialise = false;
+    const auto none = [&] {
+        const auto context = va::resolve_repository(options, always_writable_local);
+        return !context && context.error().message == "No repository configured; run repo init first";
+    };
+    CHECK(none());
+    const auto data = options.executable_dir / "data";
+    std::filesystem::create_directories(data);
+    CHECK(none());
+    {
+        std::ofstream output(data / "repository.json");
+        output << "{not json";
+    }
+    CHECK(none());
+    std::ifstream left(data / "repository.json", std::ios::binary);
+    CHECK(std::string(std::istreambuf_iterator<char>(left), std::istreambuf_iterator<char>()) == "{not json");
+    CHECK(!std::filesystem::exists(options.executable_dir / "config.json"));
+}
+
+// Decision 0057: a pin is never passed over. A pinned repository that is gone
+// stays an error beside a repository in <exe>/data, and a repository named
+// with --repository is opened as before: nothing found, nothing pinned.
+void a_pin_or_a_named_repository_is_never_passed_over()
+{
+    TemporaryDirectory temporary("found-pinned");
+    auto options = make_options(temporary.path());
+    options.initialise = false;
+    write_repository_metadata(options.executable_dir / "data");
+    write_config_pin(options.executable_dir / "config.json", temporary.path() / "gone-SAMPLE");
+    const auto pinned = va::resolve_repository(options, always_writable_local);
+    CHECK(!pinned && pinned.error().message.contains("is unavailable or is not a VeriArchive repository"));
+
+    std::filesystem::remove(options.executable_dir / "config.json");
+    const auto named = temporary.path() / "named-SAMPLE";
+    write_repository_metadata(named);
+    options.explicit_repository = named;
+    const auto explicit_one = va::resolve_repository(options, always_writable_local);
+    CHECK(explicit_one && explicit_one->repo_selected_by == "explicit");
+    CHECK(explicit_one && explicit_one->repo.root == named.lexically_normal());
+    CHECK(explicit_one && !explicit_one->found_repository && !explicit_one->pins_repository);
+}
+
+// Decision 0057: a found repository that cannot be opened (here its database
+// is missing) fails the open, and the config file is not written.
+void a_found_repository_that_cannot_be_opened_is_not_pinned()
+{
+    TemporaryDirectory temporary("found-unusable");
+    auto options = make_options(temporary.path());
+    options.initialise = false;
+    write_repository_metadata(options.executable_dir / "data");
+    auto found = va::resolve_repository(options, always_writable_local);
+    CHECK(found && found->found_repository);
+    if (!found) {
+        return;
+    }
+    CHECK(!va::initialise_repository(*found, *va::platform::make_file_writer(), test::today));
+    CHECK(!std::filesystem::exists(found->config_file));
 }
 
 // The whole content of `file`, byte for byte.
@@ -1696,6 +1843,11 @@ void repository_tests()
     malformed_repository_uuid_is_rejected();
     changed_repository_uuid_is_reported_and_recorded();
     init_run_again_pins_a_complete_repository();
+    a_repository_found_where_the_first_run_makes_it_is_opened();
+    a_repository_found_at_home_only_where_the_program_folder_cannot_be_written();
+    no_complete_repository_where_the_first_run_would_make_it_is_none();
+    a_pin_or_a_named_repository_is_never_passed_over();
+    a_found_repository_that_cannot_be_opened_is_not_pinned();
     explicit_repository_leaves_the_pins_record();
     relative_paths_ignore_working_directory();
     network_repository_is_rejected_by_default();

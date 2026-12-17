@@ -94,12 +94,24 @@ std::expected<Session, SessionFailure> open_session(const SessionOptions& sessio
         auto made = open_repository_to_rebuild(session.context, today);
         if (made) {
             session.replaced_database = std::move(*made);
+            // A repository found where the first run would make it is pinned
+            // also by the rebuild of its index (decision 0057).
+            if (session.context.found_repository) {
+                opened = pin_repository(session.context, *session.writer);
+            }
         } else {
             opened = std::unexpected(made.error());
         }
     } else {
-        opened = session_options.initialise ? initialise_repository(session.context, *session.writer, today)
-                                            : open_repository(session.context, today);
+        // A repository found where the first run would make it is opened and
+        // pinned as an init opens and pins one (decision 0057).
+        opened = session_options.initialise || session.context.found_repository
+                     ? initialise_repository(session.context, *session.writer, today)
+                     : open_repository(session.context, today);
+    }
+    // Said once: the next open finds it pinned.
+    if (opened && session.context.found_repository) {
+        session.notes.push_back(found_repository_note(session.context));
     }
     // Said once, also when the open fails after the upgrade, as on a config
     // file it cannot write: the database stays upgraded, and no later open
@@ -138,6 +150,12 @@ std::string schema_upgrade_note(const SchemaUpgrade& upgrade)
            std::to_string(upgrade.to) +
            ", which earlier versions of VeriArchive cannot open; a copy of it from before the upgrade is kept at " +
            path_to_utf8(upgrade.copy);
+}
+
+std::string found_repository_note(const AppContext& context)
+{
+    return "opened the repository found at " + path_to_utf8(context.repo.root) +
+           " and remembered it in the config file " + path_to_utf8(context.config_file);
 }
 
 std::vector<std::string> copy_before_upgrade_lines(const Text& text, const RepositoryLayout& layout)

@@ -570,6 +570,46 @@ std::expected<bool, IoError> table_exists(
     return sqlite3_column_int(statement->get(), 0) == 1;
 }
 
+struct FoundRepository {
+    std::filesystem::path root;
+    std::string selected_by;
+};
+
+// Decision 0057: the complete repository (decision 0011) that is already where
+// R-83 step 3 would make one, <executable_dir>/data where that can be written,
+// otherwise <user_home>/VeriArchive; nothing anywhere else. It makes nothing:
+// the probe of <executable_dir>/data makes that folder, so it is made only
+// where a repository at home asks whether the first run would make it, and an
+// empty folder that the probe made is taken away again.
+std::optional<FoundRepository> found_where_the_first_run_makes_it(
+    const RepositoryOptions& options, const RepositoryProbes& probes)
+{
+    const auto portable = options.executable_dir / "data";
+    const auto home = options.user_home / "VeriArchive";
+    if (read_repository_uuid(portable)) {
+        if (probes.writable(portable)) {
+            return FoundRepository{portable, "first-run:exe-dir"};
+        }
+    } else {
+        if (!read_repository_uuid(home)) {
+            return std::nullopt;
+        }
+        const bool existed = path_exists(portable);
+        const bool first_run_makes_it_here = probes.writable(portable);
+        if (!existed) {
+            std::error_code ignored;
+            std::filesystem::remove(portable, ignored); // only an empty folder
+        }
+        if (first_run_makes_it_here) {
+            return std::nullopt;
+        }
+    }
+    if (read_repository_uuid(home) && probes.writable(home)) {
+        return FoundRepository{home, "first-run:home"};
+    }
+    return std::nullopt;
+}
+
 } // namespace
 
 std::expected<AppContext, IoError> resolve_repository(
@@ -609,10 +649,18 @@ std::expected<AppContext, IoError> resolve_repository(
         const auto& pin = *context.config.repository;
         context.repo.root = pin.is_relative() ? context.config_file.parent_path() / pin : pin;
         context.repo_selected_by = "pinned";
-    } else {
-        if (!options.initialise) {
+    } else if (!options.initialise) {
+        // Decision 0057: a complete repository already where the first run
+        // would make one is opened, and pinned where the first run pins.
+        auto found = found_where_the_first_run_makes_it(options, probes);
+        if (!found) {
             return std::unexpected(repository_error("No repository configured; run repo init first"));
         }
+        first_run = true;
+        context.found_repository = true;
+        context.repo.root = std::move(found->root);
+        context.repo_selected_by = found->selected_by;
+    } else {
         first_run = true;
         const auto portable_repository = options.executable_dir / "data";
         if (probes.writable(portable_repository)) {
@@ -679,13 +727,7 @@ std::expected<AppContext, IoError> resolve_repository(
     return context;
 }
 
-namespace {
-
-// The last step of an init (decision 0011): the pin, and its record of the
-// repository's uuid (R-83 step 5), written into the config file. Only an init
-// that pins the repository writes it: `repo init --repository P` beside an
-// existing pin leaves that pin and its record as they are (decision 0037).
-std::expected<void, IoError> write_pin(AppContext& context, IFileWriter& writer)
+std::expected<void, IoError> pin_repository(AppContext& context, IFileWriter& writer)
 {
     if (!context.pins_repository) {
         return {};
@@ -699,8 +741,6 @@ std::expected<void, IoError> write_pin(AppContext& context, IFileWriter& writer)
     return {};
 }
 
-} // namespace
-
 std::expected<void, IoError> initialise_repository(
     AppContext& context, IFileWriter& writer, std::chrono::year_month_day today)
 {
@@ -713,7 +753,7 @@ std::expected<void, IoError> initialise_repository(
         if (auto opened = open_repository(context, today); !opened) {
             return opened;
         }
-        return write_pin(context, writer);
+        return pin_repository(context, writer);
     }
     if (auto result = create_repository_directories(context.repo); !result) {
         return result;
@@ -724,7 +764,7 @@ std::expected<void, IoError> initialise_repository(
     if (auto result = write_repository_metadata(context, writer); !result) {
         return result;
     }
-    return write_pin(context, writer);
+    return pin_repository(context, writer);
 }
 
 std::string_view database_state_code(DatabaseState state)

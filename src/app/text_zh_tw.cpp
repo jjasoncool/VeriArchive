@@ -2920,6 +2920,9 @@ constexpr CatalogEntry entries[] = {
         "cannot open; a copy of it from before the upgrade is kept at {}",
         "儲存庫資料庫已從結構描述版本 {} 升級到 {}，較早版本的 VeriArchive 無法再開啟它；"
         "升級前的資料庫副本保存在 {}"},
+    // Decision 0057: a repository found where the first run would make it.
+    {"opened the repository found at {} and remembered it in the config file {}",
+        "已開啟在 {} 找到的儲存庫，並記錄在設定檔 {} 中"},
     // Where each copy of the database kept before an upgrade is, as Settings
     // and `repo info` show it for as long as the copy is in RepositoryRoot,
     // and what it is for.
