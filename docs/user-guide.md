@@ -53,7 +53,9 @@ To update VeriArchive:
 2. In Windows Explorer, right-click the new version's zip and choose "Extract All...".
 3. Set the destination to **the existing program folder** (`D:\VeriArchive` in this example), then replace the files when prompted.
 
-Explorer defaults to a new folder named after the zip. If you extract there, that copy of the program will not find your existing records. The zip contains neither `bin\data` nor `bin\config.json`, so replacing the program files does not overwrite your records. **Do not delete the old folder first.**
+The zip contains neither `bin\data` nor `bin\config.json`, so replacing the program files does not overwrite your records.
+
+You can also extract the new version into a new folder (Explorer's default, a folder named after the zip) and then move the old folder's `bin\data` into the new folder's `bin`. With no `config.json` there, the new program finds the repository in `bin\data`, opens it and remembers it in a new config file; Settings says so once. If you changed the verification policy, move `bin\config.json` along too; otherwise the default policy applies. Move rather than copy: a copy leaves two repositories, each recording its own verification history from then on. **Do not delete the old folder before the move is done.**
 
 To check the running version, look for "Program version" under About at the bottom of Settings, or run `veriarchive-cli --version` or `veriarchive-cli repo info`.
 
@@ -119,7 +121,7 @@ In the GUI, the Settings page has the row "Language / 語言" under Interface (E
 
 The **repository** holds every manifest (baseline) and the verification history.
 
-The first time you open the program, it shows the Settings page with "No repository is open." and the button **Initialise repository**. Press it, and VeriArchive creates the repository in the program folder. Once it is created, the page shows, in groups:
+The first time you open the program, it shows the Settings page with "No repository is open." and the button **Initialise repository**. Press it, and VeriArchive creates the repository in the program folder. If `bin\data` already holds a repository (moved there from an older version's folder, for example), the program opens it at once instead: there is no button, and this page says so once. Once it is created, the page shows, in groups:
 
 | Group | Item | Meaning |
 |---|---|---|

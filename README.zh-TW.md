@@ -121,7 +121,8 @@ cd build/windows-ucrt64-release && cpack   # VeriArchive-<version>-windows-x86_6
 zip 的根目錄直接是 `bin`、`lib` 和 `share`，沒有自己的資料夾，所以不論版本號碼，把新版本解壓縮到程式資料夾
 就會更新它（決策 0038）。`cmake --install build/windows-ucrt64-release --prefix <folder> --component VeriArchive`
 會把同樣的目錄樹安裝到一個資料夾。安裝到已有較早版本的資料夾時，會就地更新；安裝不會寫入的檔案，例如
-`bin/config.json` 和 `bin/data` 裡的儲存庫，都維持原樣。`veriarchive_package` 測試會檢查：安裝好的目錄樹在
+`bin/config.json` 和 `bin/data` 裡的儲存庫，都維持原樣。改為解壓縮到新的資料夾時，只要把儲存庫搬進它的
+`bin/data`，在沒有設定檔指定儲存庫的情況下，程式會直接開啟它（決策 0057）。`veriarchive_package` 測試會檢查：安裝好的目錄樹在
 `PATH` 只有 Windows 時可以執行，而且從不匯入 `msys-2.0.dll`（R-121），在第一次安裝上再安裝一次之後也是如此；
 zip 解壓縮到已安裝的資料夾時，也能這樣更新。它也會檢查裝置身分讀取程式，也就是唯一以系統管理員權限執行的
 程式，位於 `bin`，而且只匯入 Windows 本身的 DLL，不匯入 `bin` 裡的任何 DLL（它是靜態連結的，決策 0047）。

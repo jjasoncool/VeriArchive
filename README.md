@@ -139,7 +139,9 @@ version into the program folder updates it whatever the version number (decision
 `cmake --install build/windows-ucrt64-release --prefix <folder> --component VeriArchive` installs
 the same tree into a folder. Installing into a folder that holds an earlier install updates it in
 place; files the install does not write, such as `bin/config.json` and the repository in
-`bin/data`, are left as they are. The `veriarchive_package` test checks that the installed tree
+`bin/data`, are left as they are. Unzipped into a new folder instead, the program opens the
+repository moved into its `bin/data` where nothing pins one (decision 0057). The
+`veriarchive_package` test checks that the installed tree
 runs with only Windows on `PATH` and never imports `msys-2.0.dll` (R-121), also after a second
 install over the first, and that the zip unzips into an installed folder as such an update. It
 also checks that the device identity reader, the one program that runs with administrator
