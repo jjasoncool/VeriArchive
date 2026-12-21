@@ -2245,10 +2245,10 @@ std::expected<bool, IoError> ArchiveStore::intact()
     return *row && statement->text(0) == "ok";
 }
 
-std::expected<void, IoError> ArchiveStore::copy_database_to(
-    const std::filesystem::path& destination, std::string_view journal_mode) const
+std::expected<void, IoError> ArchiveStore::copy_database_to(const std::filesystem::path& destination,
+    std::string_view journal_mode, const repository_detail::SqliteDatabase::CopyProgress& copied) const
 {
-    return database_.copy_to(destination, journal_mode);
+    return database_.copy_to(destination, journal_mode, copied);
 }
 
 std::expected<std::vector<VerifyRunRecord>, IoError> ArchiveStore::append_runs_from(const std::filesystem::path& other,

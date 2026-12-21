@@ -11,6 +11,7 @@
 #include "app/local_time.h"
 #include "app/plain_words.h"
 #include "app/session.h"
+#include "app/typed_path.h"
 #include "common/time.h"
 #include "common/utf8.h"
 #include "core/engine/rebuild_index.h"
@@ -91,6 +92,7 @@ int info(const Arguments& arguments, const Session& session)
             {"archives_on_repository_device", beside},
             {"backup_folder", backup_text},
             {"last_backup", last_json},
+            {"records_check_code", last ? records_check_code(last->records_blake3) : std::string()},
         });
     } else {
         const auto& text = arguments.text;
@@ -106,7 +108,8 @@ int info(const Arguments& arguments, const Session& session)
             std::cout << text.format("backup folder: {}", backup_text) << '\n';
         }
         if (last) {
-            std::cout << app::last_backup_line(text, *last) << '\n';
+            std::cout << app::last_backup_line(text, *last) << '\n'
+                      << app::records_check_code_line(text, last->records_blake3) << '\n';
         }
         std::cout << text("Back up the repository: losing it loses all verification history (repo backup).") << '\n';
     }
@@ -431,12 +434,33 @@ int backup_failure(const Arguments& arguments, const BackupFailure& failure)
     return code;
 }
 
-std::optional<std::filesystem::path> folder_or_failure(const Arguments& arguments, const Session& session, int* code)
+// The backup folder of `repo update`: --from FOLDER, which is remembered once
+// it may be used (decision 0061), or the one the config file names.
+std::optional<std::filesystem::path> folder_or_failure(const Arguments& arguments, Session& session, int* code)
 {
+    if (const auto from = arguments.value("--from")) {
+        auto folder = app::typed_path(*from);
+        app::BackupPlatform platform;
+        auto services = app::backup_services(session.context, platform, *session.writer, program_version());
+        auto store = ArchiveStore::open_read_only(session.context.repo);
+        if (!store) {
+            *code = report_failure(arguments, {exit_code::repository, store.error().message});
+            return std::nullopt;
+        }
+        if (const auto refused = backup_folder_refused(services, *store, folder)) {
+            *code = report_failure(arguments, {exit_code::usage, *refused});
+            return std::nullopt;
+        }
+        if (auto remembered = app::remember_backup_folder(session.context, *session.writer, folder); !remembered) {
+            print_warning(arguments.text,
+                "the config file could not remember the backup folder: " + remembered.error().message);
+        }
+        return folder;
+    }
     auto folder = app::backup_folder(session.context);
     if (!folder) {
         *code = report_failure(arguments,
-            {exit_code::usage, "no backup folder is set: name one with `repo backup --to FOLDER`"});
+            {exit_code::usage, "no backup folder is set: name one with `repo update --from FOLDER`"});
     }
     return folder;
 }
@@ -666,9 +690,20 @@ int update(const Arguments& arguments, Session& session)
         print_json(document);
         return exit_code::passed;
     }
+    // Decision 0061: this repository, recording nothing yet, took another
+    // repository whole: its uuid is that repository's from now on.
+    if (outcome->repository_uuid != context.repository_uuid) {
+        if (auto recorded = app::record_taken_repository(context, *session.writer, outcome->repository_uuid);
+            !recorded) {
+            print_warning(text, "the config file could not record the repository taken: " + recorded.error().message);
+        }
+    }
     std::cout << text.format("Updated the repository from the backup; the repository as it was is kept at {}.",
                      path_to_utf8(outcome->set_aside))
               << '\n';
+    if (const auto& latest = outcome->plan.standing.latest) {
+        std::cout << app::records_check_code_line(text, latest->records.records_blake3) << '\n';
+    }
     if (!outcome->joined.empty()) {
         std::string runs;
         for (const auto& run : outcome->joined) {
@@ -690,7 +725,7 @@ int repo_command(const Arguments& arguments)
     if (action == "backup") {
         problem = check_options(arguments, {"--replace", "--copy-witnesses"}, {"--to"});
     } else if (action == "update") {
-        problem = check_options(arguments, {"--newer-revision", "--take-backup"}, {});
+        problem = check_options(arguments, {"--newer-revision", "--take-backup"}, {"--from"});
     } else {
         problem = check_options(arguments, {}, {});
     }
@@ -701,7 +736,7 @@ int repo_command(const Arguments& arguments)
         action != "backup" && action != "update") {
         return report_failure(arguments, {exit_code::usage,
             "usage: repo init | info | rebuild-index | verify-history | backup [--to FOLDER] [--replace] "
-            "[--copy-witnesses] | update [--newer-revision] [--take-backup]"});
+            "[--copy-witnesses] | update [--from FOLDER] [--newer-revision] [--take-backup]"});
     }
 
     std::optional<RepositoryLayout> resolved;

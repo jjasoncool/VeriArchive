@@ -569,8 +569,8 @@ public:
     std::expected<bool, IoError> intact();
     // A copy of the database as of one moment, in `journal_mode` where given
     // (SqliteDatabase::copy_to).
-    std::expected<void, IoError> copy_database_to(
-        const std::filesystem::path& destination, std::string_view journal_mode = {}) const;
+    std::expected<void, IoError> copy_database_to(const std::filesystem::path& destination,
+        std::string_view journal_mode = {}, const repository_detail::SqliteDatabase::CopyProgress& copied = {}) const;
     // Decision 0060: records after the verifications of this repository the
     // verifications `run_ids` of the database at `other` (another copy of
     // this repository), in their order, linking the chain anew (R-90), with

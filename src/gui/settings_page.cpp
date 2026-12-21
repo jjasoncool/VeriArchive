@@ -281,6 +281,8 @@ void fill_backup_group(GuiState& state, const std::function<void(GtkWidget*)>& a
         const auto last = app::last_backup(*store, current_timestamp());
         add(sentence_row(app::last_backup_line(text, last), last.due ? "dialog-warning-symbolic" : "document-save-symbolic",
             last.due ? "warning" : nullptr));
+        // Decision 0061: the same on two computers that hold the same records.
+        add(value_row(text("Records check code"), records_check_code(last.records_blake3)));
     }
     const auto& check = state.backup_check;
     if (folder && check.reading) {
@@ -313,10 +315,27 @@ void fill_backup_group(GuiState& state, const std::function<void(GtkWidget*)>& a
     set_plain_title(update_row, text("Take what another computer backed up there."));
     GtkWidget* update = gtk_button_new_with_label(text("Update from backup").c_str());
     gtk_widget_set_valign(update, GTK_ALIGN_CENTER);
-    const bool offered = check.standing && (check.standing->standing == Standing::BackupNewer ||
-                                               check.standing->standing == Standing::VerificationsSince ||
-                                               check.standing->standing == Standing::BothChanged);
-    gtk_widget_set_sensitive(update, offered);
+    // Offered wherever the backup folder holds a backup of this repository,
+    // as `git pull` is: where there is nothing to take, it says so. Where it
+    // is not offered, the row says why.
+    const char* not_offered = nullptr;
+    if (!folder) {
+        not_offered = "Choose a backup folder first.";
+    } else if (check.planning) {
+        not_offered = "Reading the backup folder...";
+    } else if (!check.done || check.reading) {
+        not_offered = "Checking the backup folder...";
+    } else if (!check.reached || check.failure || !check.standing) {
+        not_offered = "The backup folder cannot be read now.";
+    } else if (check.standing->standing == Standing::NoBackup) {
+        not_offered = "There is no backup of this repository there yet.";
+    } else if (check.standing->standing == Standing::OtherRepository) {
+        not_offered = "The backup there is of another repository.";
+    }
+    gtk_widget_set_sensitive(update, not_offered == nullptr);
+    if (not_offered) {
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(update_row), text(not_offered).c_str());
+    }
     g_signal_connect(update, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
         auto& state = *static_cast<GuiState*>(data);
         guarded([&] { start_update_from_backup(state); }, [&](const Report& report) { show_message(state, report); });

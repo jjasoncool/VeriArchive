@@ -457,11 +457,16 @@ void two_computers_take_turns()
         auto store = va::ArchiveStore::open(b_layout);
         CHECK(store->remove_setting("run:SAMPLE-B-RUN").has_value());
     }
-    // A backup that is not sound is never taken.
+    // A backup that is not sound is never taken: it no longer holds what this
+    // repository holds, and taken all the same, its copy is found not sound
+    // before anything is replaced.
     sql_on(va::backup_of(nas_two.root, uuid) / "data" / "veriarchive.db",
         "UPDATE verify_runs SET result = 'FAILED' WHERE run_id = 'SAMPLE-A-3'");
-    const auto unsound = va::update_from_backup(b, unnamed, test::not_cancelled(), test::no_progress());
+    const auto changed = va::update_from_backup(b, unnamed, test::not_cancelled(), test::no_progress());
+    CHECK(!changed && changed.error().kind == va::BackupFailure::Kind::Differs);
+    const auto unsound = va::update_from_backup(b, take, test::not_cancelled(), test::no_progress());
     CHECK(!unsound && unsound.error().kind == va::BackupFailure::Kind::Unsound);
+    CHECK(put_aside(b_layout.root) == 1);
 }
 
 // Decision 0059, point 3, and decision 0060, point 5: only what Jobs lists
@@ -500,6 +505,97 @@ void only_what_jobs_lists_keeps_a_backup_off()
     CHECK(back_up().has_value());
 }
 
+// Decision 0061: a repository that records nothing yet, as `repo init`
+// makes one, takes the one backup in the backup folder whole by an update,
+// as `git pull` into a repository just made takes the remote's history: the
+// same records and records check code, the backup's repository_uuid, up to
+// date with the backup. It is never backed up itself, which would add a
+// second repository's backup beside the one it takes; a folder that holds
+// several backups is not guessed; a repository that records anything never
+// takes another one.
+void an_empty_repository_takes_the_backup_by_an_update()
+{
+    test::EngineFixture fixture;
+    registered_and_verified(fixture);
+    Place nas;
+    auto a = services_of(fixture, fixture.repository.context.repo, ticking());
+    CHECK(va::back_up_repository(a, {nas.root, std::nullopt, false}, test::not_cancelled(), test::no_progress())
+              .has_value());
+    const auto uuid = fixture.repository.context.repository_uuid;
+    const auto here = fixture.store.records_digest();
+    CHECK(here.has_value());
+    if (!here) {
+        return;
+    }
+    CHECK(va::records_check_code(here->records_blake3) ==
+          here->records_blake3.substr(0, 4) + " " + here->records_blake3.substr(4, 4) + " " +
+              here->records_blake3.substr(8, 4) + " " + here->records_blake3.substr(12, 4));
+
+    // Computer B: a repository just made, with a uuid of its own.
+    test::TestRepository computer_b;
+    auto b = va::BackupServices{*computer_b.files, *computer_b.writer, fixture.media, computer_b.context.repo,
+        computer_b.context.repository_uuid, "0.1.0", {}, ticking()};
+    CHECK(computer_b.context.repository_uuid != uuid);
+    {
+        auto store = va::ArchiveStore::open_read_only(computer_b.context.repo);
+        const auto standing = va::backup_standing(b, *store, nas.root);
+        CHECK(standing && standing->standing == va::Standing::BackupNewer && standing->takes_repository_uuid == uuid &&
+              standing->latest && standing->latest->records.records_blake3 == here->records_blake3);
+    }
+    // It is not backed up: that would leave two repositories' backups.
+    const auto nothing = va::back_up_repository(b, {nas.root, std::nullopt, false}, test::not_cancelled(),
+        test::no_progress());
+    CHECK(!nothing && nothing.error().kind == va::BackupFailure::Kind::Refused);
+    CHECK(!std::filesystem::exists(va::backup_of(nas.root, computer_b.context.repository_uuid)));
+
+    const auto plan = va::plan_update(b, {nas.root, false, false});
+    CHECK(plan && plan->standing.takes_repository_uuid == uuid && plan->archives_added.size() == 1 &&
+          plan->runs.size() == 1);
+    // Everything it takes is new: no revision has to be named.
+    const auto taken = va::update_from_backup(b, {nas.root, false, false}, test::not_cancelled(), test::no_progress());
+    CHECK(taken && taken->updated && taken->repository_uuid == uuid);
+    {
+        auto store = va::ArchiveStore::open_read_only(computer_b.context.repo);
+        CHECK(store.has_value());
+        if (store) {
+            const auto there = store->records_digest();
+            CHECK(there && there->records_blake3 == here->records_blake3);
+            b.repository_uuid = uuid;
+            const auto standing = va::backup_standing(b, *store, nas.root);
+            CHECK(standing && standing->standing == va::Standing::UpToDate);
+            CHECK(store->check_history(uuid) && !store->check_history(uuid)->first_broken_run);
+        }
+    }
+
+    // A repository that records anything never takes another one.
+    test::TestRepository computer_c;
+    auto c = va::BackupServices{*computer_c.files, *computer_c.writer, fixture.media, computer_c.context.repo,
+        computer_c.context.repository_uuid, "0.1.0", {}, ticking()};
+    {
+        auto store = va::ArchiveStore::open(computer_c.context.repo);
+        CHECK(store->insert_archive({"c0ffee00-0000-4000-8000-0000000000c1", "ARCH-0098", "2026-12-21T06:00:00Z", 0,
+                                        "REGISTERED", "", ""})
+                  .has_value());
+    }
+    {
+        auto store = va::ArchiveStore::open_read_only(computer_c.context.repo);
+        const auto standing = va::backup_standing(c, *store, nas.root);
+        CHECK(standing && standing->standing == va::Standing::NoBackup && standing->takes_repository_uuid.empty());
+    }
+
+    // Several repositories' backups in one folder: which to take is not guessed.
+    std::filesystem::copy(va::backup_of(nas.root, uuid), nas.root / "VeriArchive backup c0ffee00",
+        std::filesystem::copy_options::recursive);
+    test::TestRepository computer_d;
+    auto d = va::BackupServices{*computer_d.files, *computer_d.writer, fixture.media, computer_d.context.repo,
+        computer_d.context.repository_uuid, "0.1.0", {}, ticking()};
+    {
+        auto store = va::ArchiveStore::open_read_only(computer_d.context.repo);
+        const auto standing = va::backup_standing(d, *store, nas.root);
+        CHECK(standing && standing->standing == va::Standing::NoBackup);
+    }
+}
+
 // The backup folder the config file remembers: a relative one belongs to the
 // config file's folder; a whole one, a network folder included, is taken as
 // written.
@@ -529,4 +625,5 @@ void repository_backup_tests()
     two_computers_take_turns();
     a_remembered_backup_folder_is_taken_as_written();
     only_what_jobs_lists_keeps_a_backup_off();
+    an_empty_repository_takes_the_backup_by_an_update();
 }

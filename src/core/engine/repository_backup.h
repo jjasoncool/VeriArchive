@@ -151,6 +151,11 @@ struct BackupStanding {
     std::optional<Witness> base;     // the witness the repository stands on (BackupNewer, VerificationsSince)
     RecordsDigest here;              // the repository's records
     std::uint64_t runs_since = 0;    // this repository's verifications since its base (VerificationsSince, ThisNewer)
+    // Decision 0061: where this repository records nothing yet and the backup
+    // folder holds one backup of another repository, that repository's uuid:
+    // the update takes it whole (BackupNewer), as `git pull` into a repository
+    // just made takes the remote's history.
+    std::string takes_repository_uuid;
 };
 
 // Reads only: the repository through `store`, the backup in `folder`.
@@ -202,6 +207,7 @@ struct UpdateOutcome {
     UpdatePlan plan;
     std::filesystem::path set_aside;         // the repository as it was, kept beside it
     std::vector<VerifyRunRecord> joined;     // as recorded anew: their saved reports name older hashes
+    std::string repository_uuid;             // the repository's after the update: the backup's (decision 0061)
 };
 
 // What an update would do, reading only.
@@ -213,5 +219,10 @@ std::expected<UpdatePlan, BackupFailure> plan_update(BackupServices& services, c
 // (<RepositoryRoot>.before-update-<UTC>); only the latest such copy is kept.
 std::expected<UpdateOutcome, BackupFailure> update_from_backup(
     BackupServices& services, const UpdateRequest& request, CancelToken& cancel, IProgressSink& progress);
+
+// A repository's records (records_blake3) as people compare them on two
+// computers: the first 16 hexadecimal digits, in four groups of four. Two
+// repositories that show the same hold the same records (decision 0061).
+std::string records_check_code(const std::string& records_blake3);
 
 } // namespace va

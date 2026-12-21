@@ -296,6 +296,7 @@ struct GuiState {
         std::optional<BackupStanding> standing;
         std::vector<std::string> differences;       // witnesses the repository does not hold
         Report failure;                             // why it could not be told
+        bool planning = false;                      // Update from backup reads what it would take
     } backup_check;
 
     // Decision 0048: the folder that Save report... of a result page last
@@ -707,6 +708,7 @@ void show_backup_banner(GuiState& state);
 void choose_backup_folder(GuiState& state);
 void start_backup(GuiState& state, bool replace);
 void start_update_from_backup(GuiState& state);
+
 // Before a registration, a verification or a relocation: where the backup is
 // newer (or both changed) by the latest check, asks first (Update from
 // backup, Continue anyway, Cancel); otherwise goes on at once.

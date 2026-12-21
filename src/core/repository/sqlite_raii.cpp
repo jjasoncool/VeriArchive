@@ -125,7 +125,7 @@ std::int64_t SqliteDatabase::last_insert_rowid() const
 }
 
 std::expected<void, IoError> SqliteDatabase::copy_to(
-    const std::filesystem::path& destination, std::string_view journal_mode) const
+    const std::filesystem::path& destination, std::string_view journal_mode, const CopyProgress& copied) const
 {
     sqlite3* copy = nullptr;
     const auto failed = [&copy]() {
@@ -143,10 +143,58 @@ std::expected<void, IoError> SqliteDatabase::copy_to(
     if (!backup) {
         return failed();
     }
-    // One step copies every page while this connection's read holds: the copy
-    // is the database as of one moment. sqlite3_backup_finish leaves the
-    // step's error, if any, on the copy's connection.
-    const int stepped = sqlite3_backup_step(backup, -1);
+    // The pages are copied while one read of this connection holds: the copy
+    // is the database as of one moment. Without `copied`, in one step; with
+    // it, a few megabytes at a time, inside a read transaction opened here.
+    // sqlite3_backup_finish leaves a step's error, if any, on the copy's
+    // connection.
+    int stepped = SQLITE_OK;
+    bool stopped = false;
+    if (!copied) {
+        stepped = sqlite3_backup_step(backup, -1);
+    } else {
+        const bool reading = sqlite3_get_autocommit(database_) != 0 &&
+                             sqlite3_exec(database_, "BEGIN", nullptr, nullptr, nullptr) == SQLITE_OK;
+        if (reading) {
+            // The read starts at its first statement.
+            sqlite3_exec(database_, "SELECT count(*) FROM sqlite_master", nullptr, nullptr, nullptr);
+        }
+        sqlite3_stmt* size = nullptr;
+        std::uint64_t page_size = 4096;
+        if (sqlite3_prepare_v2(database_, "PRAGMA page_size", -1, &size, nullptr) == SQLITE_OK &&
+            sqlite3_step(size) == SQLITE_ROW) {
+            page_size = static_cast<std::uint64_t>(sqlite3_column_int64(size, 0));
+        }
+        sqlite3_finalize(size);
+        constexpr int pages_per_step = 1024;
+        for (;;) {
+            stepped = sqlite3_backup_step(backup, pages_per_step);
+            if (stepped == SQLITE_BUSY || stepped == SQLITE_LOCKED) {
+                sqlite3_sleep(50);
+                continue;
+            }
+            const auto total = static_cast<std::uint64_t>(sqlite3_backup_pagecount(backup));
+            const auto left = static_cast<std::uint64_t>(sqlite3_backup_remaining(backup));
+            if (stepped != SQLITE_OK && stepped != SQLITE_DONE) {
+                break;
+            }
+            if (!copied((total - left) * page_size, total * page_size)) {
+                stopped = stepped != SQLITE_DONE;
+                break;
+            }
+            if (stepped == SQLITE_DONE) {
+                break;
+            }
+        }
+        if (reading) {
+            sqlite3_exec(database_, "COMMIT", nullptr, nullptr, nullptr);
+        }
+    }
+    if (stopped) {
+        sqlite3_backup_finish(backup);
+        sqlite3_close(copy);
+        return std::unexpected(IoError{IoErrorKind::Cancelled, 0, "stopped"});
+    }
     if (sqlite3_backup_finish(backup) != SQLITE_OK || stepped != SQLITE_DONE) {
         return failed();
     }

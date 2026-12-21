@@ -23,7 +23,10 @@ std::optional<BarState> ProgressWording::update(const Progress& progress, std::c
         // items, and no scan before.
         if (progress.bytes_total == 0) {
             bar.pulse = true;
-            bar.text = text_.format("Copying: {}", app::format_size(progress.bytes_done));
+            // A step that counts nothing, such as a check, says what it does
+            // (decision 0061); else the bytes copied so far.
+            bar.text = progress.current_item.empty() ? text_.format("Copying: {}", app::format_size(progress.bytes_done))
+                                                     : text_(progress.current_item);
             return bar;
         }
         const auto share = std::min(1.0, static_cast<double>(progress.bytes_done) /

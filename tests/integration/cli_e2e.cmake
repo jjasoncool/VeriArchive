@@ -938,6 +938,40 @@ if(NOT last_errors MATCHES "尚未設定備份資料夾")
     message(FATAL_ERROR "repo update without a backup folder, in Chinese:\n${last_errors}")
 endif()
 run_cli("10" --lang en repo backup --copy-witnesses)
+# Decision 0061: a repository just made takes the one that a backup folder
+# holds by an update, as `git pull` into a repository just made, with the
+# same records check code. The backup is made by hand here (where a backup
+# folder may go depends on this computer's devices; see above): the
+# repository's files where a backup holds them, named in the config file as
+# Settings' Choose... names it. SAMPLE DATA.
+run_cli("0" --json repo info)
+string(JSON records_code GET "${last_output}" records_check_code)
+string(JSON repository_uuid_a GET "${last_output}" repository_uuid)
+string(SUBSTRING "${repository_uuid_a}" 0 8 repository_uuid8)
+set(taken_folder "${WORK}/backups-SAMPLE")
+file(MAKE_DIRECTORY "${taken_folder}/VeriArchive backup ${repository_uuid8}/data")
+file(COPY "${WORK}/repo/" DESTINATION "${taken_folder}/VeriArchive backup ${repository_uuid8}/data")
+file(WRITE "${WORK}/config-b.json" "{\"backup_folder\": \"${taken_folder}\"}\n")
+set(config_a ${GLOBAL})
+set(GLOBAL --config "${WORK}/config-b.json")
+run_cli("0" --repository "${WORK}/repo-b" repo init)
+run_cli("0" --lang en --repository "${WORK}/repo-b" repo update)
+if(NOT last_output MATCHES "^This repository records nothing yet: an update takes the repository that the backup of "
+        OR NOT last_output MATCHES "\nRecords check code: ${records_code}\n")
+    message(FATAL_ERROR "repo update of a repository just made:\n${last_output}\n${last_errors}")
+endif()
+run_cli("0" --repository "${WORK}/repo-b" --json repo info)
+string(JSON records_code_b GET "${last_output}" records_check_code)
+string(JSON repository_uuid_b GET "${last_output}" repository_uuid)
+if(NOT records_code_b STREQUAL records_code OR NOT repository_uuid_b STREQUAL repository_uuid_a)
+    message(FATAL_ERROR "the repository taken from the backup:\n${last_output}")
+endif()
+# Then up to date: nothing to take, said in Chinese.
+run_cli("0" --repository "${WORK}/repo-b" repo update)
+if(NOT last_output MATCHES "這個儲存庫與 .* 的備份完全相同")
+    message(FATAL_ERROR "repo update once up to date:\n${last_output}")
+endif()
+set(GLOBAL ${config_a})
 run_cli("0" archive list)
 # People see local time with its offset from UTC; --json keeps UTC.
 if(NOT last_output MATCHES "[0-9]+-[0-9]+-[0-9]+ [0-9]+:[0-9]+:[0-9]+（UTC")
@@ -2216,7 +2250,7 @@ if(SQLITE3)
     set(copy_purpose " \\(an earlier version of VeriArchive can open only this copy; you can delete it once you no longer need that version\\)")
     set(copy_purpose_chinese "（較早版本的 VeriArchive 只能開啟這份副本；不再需要那個版本時，就可以刪除它）")
     set(copy_line "Copy of the database from before an upgrade: [^\n]*veriarchive-schema-1-before-upgrade-")
-    if(NOT last_output MATCHES "\n${copy_line}(${before_open}|${after_open})\\.db${copy_purpose}\nNever backed up[.]\nBack up the repository: ")
+    if(NOT last_output MATCHES "\n${copy_line}(${before_open}|${after_open})\\.db${copy_purpose}\nNever backed up[.]\nRecords check code: [0-9a-f]+ [0-9a-f]+ [0-9a-f]+ [0-9a-f]+\nBack up the repository: ")
         message(FATAL_ERROR "repo info in the open that upgraded the repository:\n${last_output}")
     endif()
     # Said once: the next open has nothing to upgrade. `repo info` still

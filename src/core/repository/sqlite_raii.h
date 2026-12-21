@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -79,8 +80,14 @@ public:
     // the source's mode with its pages, and WAL needs a local file system
     // (decision 0059: a backup on a network folder is in "delete" mode, and a
     // repository updated from it is in WAL mode again, R-91).
-    std::expected<void, IoError> copy_to(
-        const std::filesystem::path& destination, std::string_view journal_mode = {}) const;
+    // `copied`, where given, is told the bytes copied and the database's
+    // size after each step of a few megabytes, all of them read under one
+    // read transaction of this connection, so the copy is still of one
+    // moment; it returns false to stop the copy, which then fails with
+    // IoErrorKind::Cancelled and leaves the destination to be removed.
+    using CopyProgress = std::function<bool(std::uint64_t copied, std::uint64_t size)>;
+    std::expected<void, IoError> copy_to(const std::filesystem::path& destination, std::string_view journal_mode = {},
+        const CopyProgress& copied = {}) const;
 
 private:
     explicit SqliteDatabase(sqlite3* database) noexcept;

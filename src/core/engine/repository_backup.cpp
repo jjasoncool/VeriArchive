@@ -81,6 +81,9 @@ std::optional<std::string> repository_uuid_at(IFileSystemAccess& files, const st
     return document["repository_uuid"].get<std::string>();
 }
 
+// The name a backup's folder starts with (backup_of).
+constexpr std::string_view backup_folder_prefix = "VeriArchive backup ";
+
 // The repository a backup holds: `data/`, or `data.old/` where a backup
 // stopped between its two renames and left only that.
 std::optional<std::filesystem::path> backup_data(const std::filesystem::path& backup)
@@ -92,6 +95,36 @@ std::optional<std::filesystem::path> backup_data(const std::filesystem::path& ba
         return backup / "data.old";
     }
     return std::nullopt;
+}
+
+// The backups in `folder`, of any repository, by name.
+std::vector<std::filesystem::path> backups_in(IFileSystemAccess& files, const std::filesystem::path& folder)
+{
+    std::vector<std::filesystem::path> found;
+    const auto entries = files.list(folder);
+    if (!entries) {
+        return found;
+    }
+    for (const auto& entry : *entries) {
+        const auto backup = folder / entry.native_name;
+        if (entry.type == EntryType::Directory && path_to_utf8(entry.native_name).starts_with(backup_folder_prefix) &&
+            backup_data(backup)) {
+            found.push_back(backup);
+        }
+    }
+    std::ranges::sort(found);
+    return found;
+}
+
+// Decision 0061: whether the repository records nothing yet, as one just
+// made: no archive, revision, verification or media evidence.
+bool records_nothing(ArchiveStore& store, const RecordsDigest& records)
+{
+    if (records.runs > 0 || records.evidence > 0 || !records.manifests.empty()) {
+        return false;
+    }
+    const auto archives = store.archives();
+    return archives && archives->empty();
 }
 
 std::string label_of(ArchiveStore& store, const Uuid& archive_uuid)
@@ -182,11 +215,19 @@ std::expected<void, IoError> copy_one(BackupServices& services, const std::files
     return copy_file(services.files, services.writer, from, to);
 }
 
+// Tells `progress` what a step that counts nothing does now, such as a check:
+// no bytes, and the sentence as current_item.
+void say_step(IProgressSink& progress, const char* step)
+{
+    progress.on_progress(Progress{0, 0, 0, 0, step});
+}
+
 // A copy of the repository at `source` (its database through `store`, which
 // is the database at source) into `destination`, a new folder: the database
 // as of one moment, repository.json, every recorded manifest (checked against
 // its record), keys, and the empty folders of a repository. Progress counts
-// the manifests' bytes.
+// the bytes of the database and the manifests copied, then says that the copy
+// is checked.
 std::expected<RecordsDigest, BackupFailure> copy_repository(BackupServices& services, ArchiveStore& store,
     const RepositoryLayout& source, const std::filesystem::path& destination, const std::string& repository_uuid,
     std::string_view journal_mode, CancelToken& cancel, IProgressSink& progress, std::uint64_t* bytes_copied)
@@ -207,8 +248,39 @@ std::expected<RecordsDigest, BackupFailure> copy_repository(BackupServices& serv
                 "cannot make " + path_to_utf8(folder) + ": " + made.error().message);
         }
     }
-    if (auto copied = store.copy_database_to(target.database(), journal_mode); !copied) {
-        return abandon(BackupFailure::Kind::Failed, "cannot copy the database: " + copied.error().message);
+    // What there is to copy: the database, then the manifests.
+    std::uint64_t manifest_bytes = 0;
+    {
+        std::error_code error;
+        for (auto entry = std::filesystem::recursive_directory_iterator(source.manifests(), error);
+             !error && entry != std::filesystem::recursive_directory_iterator(); entry.increment(error)) {
+            std::error_code size_error;
+            if (entry->is_regular_file(size_error)) {
+                manifest_bytes += entry->file_size(size_error);
+            }
+        }
+    }
+    Progress copied{0, manifest_bytes, 0, 0, ""};
+    {
+        std::error_code error;
+        copied.bytes_total += std::filesystem::file_size(source.database(), error);
+    }
+    progress.on_progress(copied);
+    const auto database_copied = store.copy_database_to(target.database(), journal_mode,
+        [&](std::uint64_t bytes, std::uint64_t size) {
+            if (cancel.cancelled()) {
+                return false;
+            }
+            copied.bytes_done = bytes;
+            copied.bytes_total = size + manifest_bytes;
+            progress.on_progress(copied);
+            return true;
+        });
+    if (!database_copied) {
+        if (database_copied.error().kind == IoErrorKind::Cancelled) {
+            return abandon(BackupFailure::Kind::Cancelled, "stopped; nothing was replaced");
+        }
+        return abandon(BackupFailure::Kind::Failed, "cannot copy the database: " + database_copied.error().message);
     }
     if (auto copied = copy_one(services, source.root / "repository.json", destination / "repository.json"); !copied) {
         return abandon(BackupFailure::Kind::Failed, "cannot copy repository.json: " + copied.error().message);
@@ -224,13 +296,8 @@ std::expected<RecordsDigest, BackupFailure> copy_repository(BackupServices& serv
     if (!digest) {
         return abandon(BackupFailure::Kind::Failed, "cannot read the copy of the database: " + digest.error().message);
     }
-    std::uint64_t total = 0;
-    for (const auto& manifest : digest->manifests) {
-        std::error_code error;
-        total += std::filesystem::file_size(
-            manifest_path(source.manifests(), manifest.archive_uuid, manifest.revision), error);
-    }
-    Progress copied{0, total, 0, digest->manifests.size(), ""};
+    const auto database_bytes = copied.bytes_done;
+    copied.items_total = digest->manifests.size();
     progress.on_progress(copied);
     for (const auto& manifest : digest->manifests) {
         if (cancel.cancelled()) {
@@ -267,13 +334,18 @@ std::expected<RecordsDigest, BackupFailure> copy_repository(BackupServices& serv
             }
         }
     }
+    const auto manifests_copied = copied.bytes_done - database_bytes;
+    // The bar full before the check, which counts nothing.
+    copied.bytes_done = std::max(copied.bytes_done, copied.bytes_total);
+    progress.on_progress(copied);
+    say_step(progress, "Checking the copy of the repository...");
     const auto intact = copy->intact();
     const auto chain = copy->check_history(repository_uuid);
     if (!intact || !*intact || !chain || chain->first_broken_run) {
         return abandon(BackupFailure::Kind::Unsound, "the copy of the database is not sound; nothing was replaced");
     }
     if (bytes_copied) {
-        *bytes_copied = copied.bytes_done;
+        *bytes_copied = manifests_copied;
     }
     return std::move(*digest);
 }
@@ -632,8 +704,16 @@ std::expected<BackupOutcome, BackupFailure> back_up_repository(
     if (!store) {
         return failed("cannot open the repository's database: " + store.error().message);
     }
+    say_step(progress, "Checking the repository...");
     if (const auto refused = backup_folder_refused(services, *store, request.folder)) {
         return fail(BackupFailure::Kind::Refused, *refused);
+    }
+    // Decision 0061: a repository just made would only add a second
+    // repository's backup beside the one that the update of it would take.
+    if (const auto records = store->records_digest(); records && records_nothing(*store, *records)) {
+        return fail(BackupFailure::Kind::Refused,
+            "this repository records nothing yet: there is nothing to back up; to take what another computer backed "
+            "up into this folder, update from the backup");
     }
     const auto unfinished = unfinished_operations(*store, services);
     if (!unfinished) {
@@ -648,6 +728,7 @@ std::expected<BackupOutcome, BackupFailure> back_up_repository(
     if (auto sound = repository_sound(*store, services.repository_uuid, services.layout.root); !sound) {
         return std::unexpected(sound.error());
     }
+    say_step(progress, "Comparing the repository with the backup and its witnesses...");
 
     // The backup before it, and every witness, must be held (point 3).
     const auto backup = backup_of(request.folder, services.repository_uuid);
@@ -778,6 +859,32 @@ std::expected<BackupStanding, BackupFailure> backup_standing(BackupServices& ser
     standing.here = *here;
     const auto data = backup_data(standing.backup);
     if (!data) {
+        // Decision 0061: a repository that records nothing yet takes the one
+        // backup in the folder, of whichever repository, as `git pull` into a
+        // repository just made takes the remote's history. Where the folder
+        // holds several, which to take is not guessed.
+        const auto found = records_nothing(store, *here) ? backups_in(services.files, folder)
+                                                         : std::vector<std::filesystem::path>{};
+        if (found.size() != 1) {
+            return standing;
+        }
+        const auto other = backup_data(found.front());
+        const auto uuid = other ? repository_uuid_at(services.files, *other) : std::nullopt;
+        if (!uuid) {
+            return standing;
+        }
+        auto backup_store = ArchiveStore::open_read_only(RepositoryLayout{*other});
+        if (!backup_store) {
+            return failed("cannot read the backup's database: " + backup_store.error().message);
+        }
+        const auto records = backup_store->records_digest();
+        if (!records) {
+            return failed("cannot read the backup's database: " + records.error().message);
+        }
+        standing.backup = found.front();
+        standing.takes_repository_uuid = *uuid;
+        standing.latest = witness_for(*uuid, *records, read_witnesses(services.files, standing.backup));
+        standing.standing = Standing::BackupNewer;
         return standing;
     }
     if (const auto there = repository_uuid_at(services.files, *data); !there || *there != services.repository_uuid) {
@@ -1032,6 +1139,11 @@ std::expected<UpdateOutcome, BackupFailure> update_from_backup(
     UpdateOutcome outcome;
     std::filesystem::path data;
     std::string folder_text = path_to_utf8(request.folder);
+    // The repository's uuid after the update: the backup's where this one,
+    // recording nothing yet, takes another repository whole (decision 0061).
+    std::string uuid = services.repository_uuid;
+    outcome.repository_uuid = uuid;
+    say_step(progress, "Reading the backup...");
     {
         auto store = ArchiveStore::open_read_only(services.layout);
         if (!store) {
@@ -1074,12 +1186,14 @@ std::expected<UpdateOutcome, BackupFailure> update_from_backup(
             break;
         }
         data = *backup_data(standing->backup);
+        if (!standing->takes_repository_uuid.empty()) {
+            uuid = standing->takes_repository_uuid;
+        }
+        // The backup's database is checked in its copy, read once over the
+        // network rather than twice; nothing is replaced unless the copy is sound.
         auto backup_store = ArchiveStore::open_read_only(RepositoryLayout{data});
         if (!backup_store) {
             return failed("cannot read the backup's database: " + backup_store.error().message);
-        }
-        if (auto sound = repository_sound(*backup_store, services.repository_uuid, data); !sound) {
-            return std::unexpected(sound.error());
         }
         // Forward only: the backup must hold what this repository stands on.
         if (standing->base && standing->standing != Standing::BothChanged) {
@@ -1099,7 +1213,9 @@ std::expected<UpdateOutcome, BackupFailure> update_from_backup(
         if (!plan) {
             return std::unexpected(plan.error());
         }
-        if (!plan->revisions.empty() && !request.newer_revisions) {
+        // A repository that records nothing has no baseline that a revision
+        // could replace: everything it takes is new (decision 0061).
+        if (!plan->revisions.empty() && !request.newer_revisions && plan->standing.takes_repository_uuid.empty()) {
             return fail(BackupFailure::Kind::NewRevisions,
                 "the backup adds revisions; nothing was taken: a revision written to hide a change would make a "
                 "changed disk pass, so take them only where you know where they came from (`repo update "
@@ -1119,8 +1235,8 @@ std::expected<UpdateOutcome, BackupFailure> update_from_backup(
             return failed("cannot read the backup's database: " + backup_store.error().message);
         }
         // In WAL mode again, as the repository runs (R-91).
-        auto copied = copy_repository(services, *backup_store, RepositoryLayout{data}, updating,
-            services.repository_uuid, "wal", cancel, progress, nullptr);
+        auto copied = copy_repository(
+            services, *backup_store, RepositoryLayout{data}, updating, uuid, "wal", cancel, progress, nullptr);
         if (!copied) {
             return std::unexpected(copied.error());
         }
@@ -1151,11 +1267,16 @@ std::expected<UpdateOutcome, BackupFailure> update_from_backup(
             }
             outcome.joined = std::move(*joined);
         }
+        // It stands on the backup's latest witness; a backup copied by hand,
+        // which no witness records, gives it none.
         const auto latest = *outcome.plan.standing.latest;
-        if (auto recorded = taken->set_setting(base_key, base_json(latest, request.folder)); !recorded) {
-            return abandon({BackupFailure::Kind::Failed, "cannot record the update: " + recorded.error().message, {}});
+        if (!latest.created.empty()) {
+            if (auto recorded = taken->set_setting(base_key, base_json(latest, request.folder)); !recorded) {
+                return abandon(
+                    {BackupFailure::Kind::Failed, "cannot record the update: " + recorded.error().message, {}});
+            }
         }
-        if (auto sound = repository_sound(*taken, services.repository_uuid, updating); !sound) {
+        if (auto sound = repository_sound(*taken, uuid, updating); !sound) {
             return abandon(sound.error());
         }
     }
@@ -1186,6 +1307,7 @@ std::expected<UpdateOutcome, BackupFailure> update_from_backup(
     }
     outcome.set_aside = aside;
     outcome.updated = true;
+    outcome.repository_uuid = uuid;
     // Only the latest repository put aside by an update is kept.
     const auto prefix = name + ".before-update-";
     std::error_code listing;
@@ -1196,6 +1318,18 @@ std::expected<UpdateOutcome, BackupFailure> update_from_backup(
         }
     }
     return outcome;
+}
+
+std::string records_check_code(const std::string& records_blake3)
+{
+    std::string code;
+    for (std::size_t index = 0; index < 16 && index < records_blake3.size(); ++index) {
+        if (index > 0 && index % 4 == 0) {
+            code.push_back(' ');
+        }
+        code.push_back(records_blake3[index]);
+    }
+    return code;
 }
 
 } // namespace va

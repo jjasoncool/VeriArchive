@@ -105,6 +105,22 @@ void remember_folder(GuiState& state, const std::filesystem::path& folder, bool 
 std::string plan_summary(const app::Text& text, const UpdatePlan& plan, const std::filesystem::path& folder)
 {
     std::string body = app::standing_message(text, plan.standing, folder);
+    // Decision 0061: a repository that records nothing takes the backup whole:
+    // what it holds, and the code to compare with the computer that made it.
+    if (!plan.standing.takes_repository_uuid.empty()) {
+        std::string archives;
+        for (const auto& label : plan.archives_added) {
+            archives += (archives.empty() ? "" : ", ") + label;
+        }
+        body += "\n\n" + text.format("Archives: {}", archives.empty() ? text("none") : archives);
+        body += "\n" + text.format("Verifications recorded: {}", plan.runs.size());
+        if (plan.standing.latest) {
+            body += "\n\n" + app::records_check_code_line(text, plan.standing.latest->records.records_blake3) + "\n" +
+                    text("Compare the records check code with the one that Settings (or repo info) shows on the "
+                         "computer that made the backup: the same code, the same records.");
+        }
+        return body;
+    }
     if (!plan.runs.empty()) {
         body += "\n\n" + text.format("Verifications in the backup that this repository does not hold: {}",
                              plan.runs.size());
@@ -174,6 +190,7 @@ void run_update(GuiState& state, const UpdateRequest& request)
     struct Ended {
         bool updated = false;
         bool stopped = false;
+        std::string taken_uuid;   // decision 0061: the repository taken whole
     };
     auto ended = std::make_shared<Ended>();
     JobSpec job;
@@ -197,6 +214,9 @@ void run_update(GuiState& state, const UpdateRequest& request)
         }
         run.tone = JobTone::Success;
         ended->updated = outcome->updated;
+        if (outcome->updated && outcome->repository_uuid != context.repository_uuid) {
+            ended->taken_uuid = outcome->repository_uuid;
+        }
         return [taken = *outcome](const app::Text& text) {
             if (!taken.updated) {
                 return text("Nothing to take: this repository holds what the backup holds.");
@@ -224,6 +244,20 @@ void run_update(GuiState& state, const UpdateRequest& request)
                                    : (ended->stopped ? state.text("Update from backup: stopped")
                                                      : state.text("Not updated from the backup")),
                     ToastAction{state.text("Details"), [id](GuiState& state) { open_job_details(state, id); }});
+                // Decision 0061: this repository took another one whole, whose
+                // uuid it has now: opened again, as it starts.
+                if (!ended->taken_uuid.empty() && state.session) {
+                    auto writer = platform::make_file_writer();
+                    if (auto recorded = app::record_taken_repository(state.session->context, *writer, ended->taken_uuid);
+                        !recorded) {
+                        show_message(state, [cause = recorded.error().message](const app::Text& text) {
+                            return text.format("Warning: {}",
+                                text.format("the config file could not record the repository taken: {}", text(cause)));
+                        });
+                    }
+                    open_repository_session(state, false);
+                    return;
+                }
                 // What the views show was read from the repository replaced.
                 state.history_check.reset();
                 refresh_archives(state);
@@ -552,6 +586,14 @@ void start_update_from_backup(GuiState& state)
         choose_backup_folder(state);
         return;
     }
+    if (state.backup_check.planning) {
+        return;
+    }
+    // Reading the backup over a network takes a while: said at once, and in
+    // Settings until it is done.
+    state.backup_check.planning = true;
+    refresh_settings(state);
+    show_toast(state, state.text("Reading the backup folder..."), std::nullopt, ToastKind::Started);
     read_off_thread<PlanRead>(
         state,
         [context = state.session->context, folder = *folder, version = state.host.app_version]() {
@@ -572,6 +614,9 @@ void start_update_from_backup(GuiState& state)
             return read;
         },
         [](GuiState& state, PlanRead& read) {
+            state.backup_check.planning = false;
+            refresh_settings(state);
+            dismiss_toast(state);
             if (!state.session || state.session->context.repository_uuid != read.repository_uuid) {
                 return;
             }

@@ -72,7 +72,8 @@ constexpr CatalogEntry entries[] = {
         "       veriarchive-cli --version\n"
         "\n"
         "  repo init | info | rebuild-index | verify-history\n"
-        "  repo backup [--to FOLDER] [--replace] [--copy-witnesses] | update [--newer-revision] [--take-backup]\n"
+        "  repo backup [--to FOLDER] [--replace] [--copy-witnesses]\n"
+        "  repo update [--from FOLDER] [--newer-revision] [--take-backup]\n"
         "  media list\n"
         "  register <root_path> [--label ARCH-NNNN] [--io hdd|ssd] [--new-revision]\n"
         "           [--force-new-archive] [--copy-of UUID] [--write-media-copy]\n"
@@ -92,7 +93,8 @@ constexpr CatalogEntry entries[] = {
         "      veriarchive-cli --version\n"
         "\n"
         "  repo init | info | rebuild-index | verify-history\n"
-        "  repo backup [--to FOLDER] [--replace] [--copy-witnesses] | update [--newer-revision] [--take-backup]\n"
+        "  repo backup [--to FOLDER] [--replace] [--copy-witnesses]\n"
+        "  repo update [--from FOLDER] [--newer-revision] [--take-backup]\n"
         "  media list\n"
         "  register <root_path> [--label ARCH-NNNN] [--io hdd|ssd] [--new-revision]\n"
         "           [--force-new-archive] [--copy-of UUID] [--write-media-copy]\n"
@@ -198,9 +200,9 @@ constexpr CatalogEntry entries[] = {
         "重建索引沒有填好新的資料庫；在 `repo rebuild-index` 完整執行完畢之前，任何指令都無法使用這個儲存庫：{}",
         Match::Cause},
     {"usage: repo init | info | rebuild-index | verify-history | backup [--to FOLDER] [--replace] "
-        "[--copy-witnesses] | update [--newer-revision] [--take-backup]",
+        "[--copy-witnesses] | update [--from FOLDER] [--newer-revision] [--take-backup]",
         "用法：repo init | info | rebuild-index | verify-history | backup [--to FOLDER] [--replace] "
-        "[--copy-witnesses] | update [--newer-revision] [--take-backup]"},
+        "[--copy-witnesses] | update [--from FOLDER] [--newer-revision] [--take-backup]"},
     // src/cli/media_commands.cpp
     {"read-only", "唯讀"},
     {"filesystem_uuid: {}  short: {}", "filesystem_uuid：{}  短格式：{}"},
@@ -725,7 +727,6 @@ constexpr CatalogEntry entries[] = {
     {"joined {} verifications of this repository after the backup's; their hashes in the history chain changed, so "
         "save their verification reports again: {}",
         "已把這個儲存庫的 {} 次驗證接在備份之後；它們在歷程鏈中的雜湊已改變，請重新儲存這些驗證報告：{}"},
-    {"copying manifests: {}/{}", "正在複製清單檔：{}/{}"},
     {"no backup folder is set: name one with `repo backup --to FOLDER`",
         "尚未設定備份資料夾：請以 `repo backup --to FOLDER` 指定"},
     {"--copy-witnesses is used only with --to, naming another backup folder",
@@ -883,6 +884,34 @@ constexpr CatalogEntry entries[] = {
         "這個儲存庫和備份在上次相同之後都有新的紀錄；不會合併：請取用備份（`repo update --take-backup`，"
         "這個儲存庫會放到一旁），或保留這個儲存庫並用它取代備份（`repo backup --replace`）"},
     {"cannot compare the backup with this repository: {}", "無法比對備份與這個儲存庫：{}", Match::Cause},
+    // Decision 0061: an update of a repository that records nothing, the
+    // records check code, and the steps that count nothing.
+    {"Archives: {}", "封存：{}"},
+    {"Verifications recorded: {}", "已記錄的驗證：{} 次"},
+    {"Records check code: {}", "紀錄核對碼：{}"},
+    {"Records check code", "紀錄核對碼"},
+    {"Compare the records check code with the one that Settings (or repo info) shows on the computer that made the "
+        "backup: the same code, the same records.",
+        "請把紀錄核對碼和做這份備份的電腦在「設定」（或 repo info）顯示的核對碼比對：核對碼相同，紀錄就相同。"},
+    {"This repository records nothing yet: an update takes the repository that the backup of {} holds, whole.",
+        "這個儲存庫還沒有任何紀錄：更新時會取得 {} 的備份中的整個儲存庫。"},
+    {"this repository records nothing yet: there is nothing to back up; to take what another computer backed up into "
+        "this folder, update from the backup",
+        "這個儲存庫還沒有任何紀錄：沒有可以備份的內容；要取得另一台電腦備份到這個資料夾的內容，請從備份更新"},
+    {"no backup folder is set: name one with `repo update --from FOLDER`",
+        "尚未設定備份資料夾：請以 `repo update --from FOLDER` 指定"},
+    {"the config file could not remember the backup folder: {}", "設定檔無法記住備份資料夾：{}", Match::Cause},
+    {"the config file could not record the repository taken: {}", "設定檔無法記錄取得的儲存庫：{}", Match::Cause},
+    {"Checking the repository...", "正在檢查儲存庫…"},
+    {"Comparing the repository with the backup and its witnesses...", "正在比對儲存庫與備份及其見證點…"},
+    {"Reading the backup...", "正在讀取備份…"},
+    {"Checking the copy of the repository...", "正在檢查儲存庫的副本…"},
+    {"Reading the backup folder...", "正在讀取備份資料夾…"},
+    {"copying the repository: {}", "正在複製儲存庫：{}"},
+    {"Choose a backup folder first.", "請先選擇備份資料夾。"},
+    {"The backup folder cannot be read now.", "目前無法讀取備份資料夾。"},
+    {"There is no backup of this repository there yet.", "那裡還沒有這個儲存庫的備份。"},
+    {"The backup there is of another repository.", "那裡的備份屬於另一個儲存庫。"},
     {"the backup does not hold what this repository holds: {}; take the backup only where you are sure (`repo "
         "update --take-backup`)",
         "備份沒有包含這個儲存庫的內容：{}；確定後才取用備份（`repo update --take-backup`）"},

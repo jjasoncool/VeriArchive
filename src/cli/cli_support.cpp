@@ -14,7 +14,7 @@ namespace {
 
 const std::set<std::string> value_options{
     "--config", "--repository", "--lang", "--label", "--io", "--resume", "--out", "--copy-of", "--seed",
-    "--lost-manifest", "--to",
+    "--lost-manifest", "--to", "--from",
 };
 
 } // namespace
@@ -216,8 +216,13 @@ void CliProgress::on_progress(const Progress& progress)
     } else if (unit_ == ProgressUnit::manifests) {
         write(text_.format("reading manifests: {}/{}", progress.items_done, progress.items_total));
     } else if (unit_ == ProgressUnit::copied_manifests) {
-        // Decisions 0059 and 0060: a backup, or an update from it.
-        write(text_.format("copying manifests: {}/{}", progress.items_done, progress.items_total));
+        // Decisions 0059 to 0061: a backup, or an update from it: the bytes of
+        // the database and the manifests copied, or the step that counts nothing.
+        if (progress.bytes_total == 0 && !progress.current_item.empty()) {
+            write(text_(progress.current_item));
+        } else {
+            write(text_.format("copying the repository: {}", app::describe_progress(text_, estimate_)));
+        }
     } else if (unit_ == ProgressUnit::manifest && progress.items_total > 0) {
         write(progress.items_total == 1
                   ? text_.format("reading the manifest: {}/{} entry", progress.items_done, progress.items_total)

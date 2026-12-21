@@ -70,6 +70,11 @@ std::string standing_message(const Text& text, const BackupStanding& standing, c
     case Standing::UpToDate:
         return text.format("This repository holds exactly what the backup of {} holds.", at(standing.latest));
     case Standing::BackupNewer:
+        if (!standing.takes_repository_uuid.empty()) {
+            return text.format("This repository records nothing yet: an update takes the repository that the backup "
+                               "of {} holds, whole.",
+                at(standing.latest));
+        }
         return text.format("The backup of {} is newer than this repository: update from the backup before you "
                            "register, verify or relocate here.",
             at(standing.latest));
@@ -99,6 +104,7 @@ LastBackup last_backup(ArchiveStore& store, const Timestamp& now)
     if (!digest) {
         return last;
     }
+    last.records_blake3 = digest->records_blake3;
     if (!last.base) {
         const auto archives = store.archives();
         last.changed = digest->runs > 0 || (archives && !archives->empty());
@@ -124,6 +130,29 @@ std::string last_backup_line(const Text& text, const LastBackup& last)
     }
     return text.format("Last backup: {}; {} verifications since.", local_time(last.base->created, text),
         last.runs_since);
+}
+
+std::expected<void, IoError> record_taken_repository(
+    AppContext& context, IFileWriter& writer, const std::string& repository_uuid)
+{
+    const auto before = context.repository_uuid;
+    context.repository_uuid = repository_uuid;
+    auto read = read_config(context.config_file);
+    if (!read) {
+        return std::unexpected(read.error());
+    }
+    if (!*read || (*read)->last_repository_uuid != before) {
+        return {};
+    }
+    Config config = **read;
+    config.last_repository_uuid = repository_uuid;
+    context.config.last_repository_uuid = repository_uuid;
+    return write_file_atomically(writer, context.config_file, config_to_json(config));
+}
+
+std::string records_check_code_line(const Text& text, const std::string& records_blake3)
+{
+    return text.format("Records check code: {}", records_check_code(records_blake3));
 }
 
 std::expected<std::size_t, IoError> copy_witnesses(
