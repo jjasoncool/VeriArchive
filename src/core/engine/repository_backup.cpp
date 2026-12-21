@@ -3,6 +3,7 @@
 #include "common/canonical_json.h"
 #include "common/time.h"
 #include "common/utf8.h"
+#include "common/whole_path.h"
 #include "core/engine/attached.h"
 #include "core/engine/candidates.h"
 #include "core/engine/recorded_manifest.h"
@@ -513,7 +514,7 @@ std::string witness_difference_message(const Witness& witness, const WitnessDiff
 std::optional<std::string> backup_folder_refused(
     BackupServices& services, ArchiveStore& store, const std::filesystem::path& folder)
 {
-    if (folder.empty() || !folder.is_absolute()) {
+    if (folder.empty() || !is_whole_path(folder)) {
         return "the backup folder must be a whole path, such as \\\\nas\\backup";
     }
     if (path_within(services.layout.root, folder)) {

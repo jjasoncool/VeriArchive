@@ -2,6 +2,9 @@
 
 #include "engine_fixture.h"
 
+#include "app/app_context.h"
+#include "app/backup.h"
+#include "common/utf8.h"
 #include "core/engine/repository_backup.h"
 
 #include <sqlite3.h>
@@ -228,6 +231,13 @@ void a_backup_goes_only_where_it_is_safe()
     fixture.media.extra_volumes.back().devices.front().device_ref = "SAMPLE-ARCHIVE-DEVICE";
     services.on_network = [](const std::filesystem::path&) { return true; };
     CHECK(!refused(nas.root));
+    // A network folder written as such is a whole path, though the C++
+    // library on Windows does not count "\\server\share" as absolute.
+    CHECK(!refused("//nas-SAMPLE/backup"));
+    if (std::filesystem::path::preferred_separator == '\\') {
+        CHECK(!refused(R"(\\nas-SAMPLE\backup)"));
+        CHECK(!refused(va::path_from_utf8(R"(\\192.0.2.5\共用 SAMPLE\VeriArchive)")));
+    }
     // Refused before anything is written.
     services.on_network = {};
     const auto made = va::back_up_repository(services, {nas.root, std::nullopt, false}, test::not_cancelled(),
@@ -442,6 +452,24 @@ void two_computers_take_turns()
     CHECK(!unsound && unsound.error().kind == va::BackupFailure::Kind::Unsound);
 }
 
+// The backup folder the config file remembers: a relative one belongs to the
+// config file's folder; a whole one, a network folder included, is taken as
+// written.
+void a_remembered_backup_folder_is_taken_as_written()
+{
+    va::AppContext context;
+    context.config_file = std::filesystem::temp_directory_path() / "SAMPLE-config" / "config.json";
+    CHECK(!va::app::backup_folder(context));
+    context.config.backup_folder = "backups-SAMPLE";
+    CHECK(va::app::backup_folder(context) == context.config_file.parent_path() / "backups-SAMPLE");
+    context.config.backup_folder = "//nas-SAMPLE/backup";
+    CHECK(va::app::backup_folder(context) == std::filesystem::path("//nas-SAMPLE/backup"));
+    if (std::filesystem::path::preferred_separator == '\\') {
+        context.config.backup_folder = R"(\\nas-SAMPLE\backup)";
+        CHECK(va::app::backup_folder(context) == std::filesystem::path(R"(\\nas-SAMPLE\backup)"));
+    }
+}
+
 } // namespace
 
 void repository_backup_tests()
@@ -451,4 +479,5 @@ void repository_backup_tests()
     a_backup_goes_only_where_it_is_safe();
     a_backup_replaces_only_what_it_should();
     two_computers_take_turns();
+    a_remembered_backup_folder_is_taken_as_written();
 }

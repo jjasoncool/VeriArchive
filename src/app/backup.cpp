@@ -3,6 +3,7 @@
 #include "app/local_time.h"
 #include "common/time.h"
 #include "common/utf8.h"
+#include "common/whole_path.h"
 #include "core/write_file.h"
 #include "platform/file_system.h"
 #include "platform/media_enumerator.h"
@@ -19,7 +20,7 @@ std::optional<std::filesystem::path> backup_folder(const AppContext& context)
         return std::nullopt;
     }
     const auto& folder = *context.config.backup_folder;
-    return folder.is_absolute() ? folder : context.config_file.parent_path() / folder;
+    return is_whole_path(folder) ? folder : context.config_file.parent_path() / folder;
 }
 
 std::expected<void, IoError> remember_backup_folder(

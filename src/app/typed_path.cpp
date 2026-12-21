@@ -1,6 +1,7 @@
 #include "app/typed_path.h"
 
 #include "common/utf8.h"
+#include "common/whole_path.h"
 #include "core/engine/candidates.h"
 #include "platform/platform_services.h"
 
@@ -8,20 +9,6 @@
 
 namespace va::app {
 namespace {
-
-// A Windows path that starts with two separators: a network path
-// ("\\server\share\dir") or one such as "\\?\D:\Photos". The C++ library
-// reads it as a path from the root of the current drive, so it would make
-// "C:\server\share\dir" of it, and "\server\share\dir" when normalising it.
-bool starts_with_two_separators(const std::filesystem::path& path)
-{
-    if constexpr (std::filesystem::path::preferred_separator == '\\') {
-        const auto& native = path.native();
-        const auto separator = [](auto character) { return character == '\\' || character == '/'; };
-        return native.size() >= 2 && separator(native[0]) && separator(native[1]);
-    }
-    return false;
-}
 
 // Whether `text`, a root refused for being written in the \\?\ or \\.\ form,
 // names a volume by its GUID behind its four-character prefix ("Volume{", in
