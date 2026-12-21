@@ -44,6 +44,13 @@ std::uint32_t highest_revision(const std::vector<RevisionRecord>& known)
     return highest;
 }
 
+// Progress that nobody is told of: the comparison of a newer revision with
+// the newest recorded (decision 0058) runs between the import's own counts.
+class NoProgress final : public IProgressSink {
+public:
+    void on_progress(const Progress&) override {}
+};
+
 std::string rollback_message(std::uint32_t revision, std::uint32_t highest)
 {
     return "revision " + std::to_string(revision) + " is older than the known revision " +
@@ -287,9 +294,22 @@ std::expected<ExportResult, ExportFailure> export_archive(ArchiveStore& store,
     return result;
 }
 
+std::string newer_revision_refused(const std::string& label, const Uuid& archive_uuid, std::uint32_t revision,
+    std::uint32_t latest)
+{
+    const auto n = std::to_string(revision);
+    return "revision " + n + " of " + label + " (" + archive_uuid + ") is newer than every revision this repository "
+           "records (its latest is revision " + std::to_string(latest) + "); nothing was imported. A newer revision "
+           "is right only where this repository was restored from a backup older than revision " + n + ", or "
+           "revision " + n + " was registered through another repository; a copy on the archive's own disk may have "
+           "been written there by anyone who had the disk. Import it with --newer-revision only where you know where "
+           "it came from";
+}
+
 std::expected<ImportResult, ImportFailure> import_manifest(ArchiveStore& store,
     IFileSystemAccess& files, IFileWriter& writer, const RepositoryLayout& layout,
-    const std::filesystem::path& manifest, bool force_rollback, CancelToken& cancel, IProgressSink& progress)
+    const std::filesystem::path& manifest, bool force_rollback, CancelToken& cancel, IProgressSink& progress,
+    bool newer_revision)
 {
     auto reader = ManifestReader::open(files, manifest);
     if (!reader) {
@@ -364,6 +384,56 @@ std::expected<ImportResult, ImportFailure> import_manifest(ArchiveStore& store,
         if (++read.items_done % 1000 == 0 || read.items_done == read.items_total) {
             progress.on_progress(read);
         }
+    }
+
+    // Decision 0058: a revision newer than every one recorded of an archive
+    // this repository holds is compared with the newest recorded, and imported
+    // only where the operator names it. Within one repository the media never
+    // holds such a revision, so it may have been written to hide a change: the
+    // differences show what it changes.
+    // The archive's record names its revision too, where the index lost that
+    // revision's record (decision 0028): putting that revision back is no
+    // newer revision.
+    const auto holding = store.find_archive(uuid);
+    if (!holding) {
+        return fail("RepositoryError", holding.error().message);
+    }
+    const auto highest =
+        std::max(highest_revision(*known), *holding ? (*holding)->current_revision : std::uint32_t{0});
+    if (*holding && highest > 0 && header.revision > highest) {
+        std::optional<ArchiveComparison> difference;
+        std::string unlisted;
+        if (auto newest = load_recorded_manifest(store, files, layout, uuid, highest)) {
+            ArchiveComparison compared;
+            compared.archive_a = uuid;
+            compared.archive_b = uuid;
+            compared.label_a = newest->header.label;
+            compared.label_b = header.label;
+            compared.revision_a = highest;
+            compared.revision_b = header.revision;
+            RecordedManifest incoming{header, std::move(entries)};
+            NoProgress unseen;
+            auto done = compare_manifests(*newest, incoming, compared, cancel, unseen);
+            entries = std::move(incoming.entries);
+            if (done) {
+                difference = std::move(compared);
+            } else if (done.error().failure_class == "Cancelled") {
+                return cancelled_import();
+            } else {
+                unlisted = done.error().message;
+            }
+        } else {
+            unlisted = newest.error().message;
+        }
+        if (!newer_revision) {
+            ImportFailure refused{"", newer_revision_refused(header.label, uuid, header.revision, highest),
+                ImportFailure::Kind::Refused};
+            refused.difference = std::move(difference);
+            refused.unlisted = std::move(unlisted);
+            return std::unexpected(std::move(refused));
+        }
+        result.difference = std::move(difference);
+        result.unlisted = std::move(unlisted);
     }
 
     // Copied and flushed without a lock, which takes a while for a large

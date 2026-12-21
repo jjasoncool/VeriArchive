@@ -8,6 +8,7 @@
 // version (decision 0037) with what it detects (R-02).
 #include "gui/gui_app.h"
 
+#include "app/archive_roots.h"
 #include "common/utf8.h"
 
 #include <iterator>
@@ -168,6 +169,15 @@ void refresh_settings(GuiState& state)
         for (const auto& warning : state.session->warnings) {
             add(state, page.repository,
                 sentence_row(text.format("Warning: {}", text(warning)), "dialog-warning-symbolic", "warning"));
+        }
+        // Decision 0058: for as long as the latest read of the attached
+        // devices finds archives on the physical device that holds the
+        // repository; nothing before the first read.
+        if (const auto* read = attached_now(state); read && !read->beside_repository.empty()) {
+            add(state, page.repository,
+                sentence_row(text.format("Warning: {}",
+                                 text(app::repository_beside_archives(context.repo.root, read->beside_repository))),
+                    "dialog-warning-symbolic", "warning"));
         }
         // What the open of this window's session did, said in this window:
         // the upgrade of the database, and where its copy is (decision 0032).

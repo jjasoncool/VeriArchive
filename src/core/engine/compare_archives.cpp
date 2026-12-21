@@ -228,6 +228,62 @@ std::expected<RecordedManifest, CompareFailure> load(ArchiveStore& store, IFileS
 
 } // namespace
 
+std::expected<void, CompareFailure> compare_manifests(const RecordedManifest& a, const RecordedManifest& b,
+    ArchiveComparison& result, CancelToken& cancel, IProgressSink& progress)
+{
+    result.created_a = a.header.created;
+    result.created_b = b.header.created;
+    result.entries_a = a.entries.size();
+    result.entries_b = b.entries.size();
+
+    // Merge the two sorted lists by key: linear in the number of entries.
+    Classifier classify(a, b, result);
+    const std::uint64_t total = result.entries_a + result.entries_b;
+    progress.on_progress({0, 0, 0, total, ""});
+    auto last_report = std::chrono::steady_clock::now();
+    std::size_t i = 0;
+    std::size_t j = 0;
+    std::uint64_t steps = 0;
+    while (i < a.entries.size() || j < b.entries.size()) {
+        // Look at the clock and the token only every few thousand entries:
+        // a step is much cheaper than either.
+        if (++steps % 4096 == 0) {
+            if (cancel.cancelled()) {
+                return fail("Cancelled", "the comparison was cancelled");
+            }
+            const auto now = std::chrono::steady_clock::now();
+            if (now - last_report >= std::chrono::milliseconds(250)) {
+                const auto& current = i < a.entries.size() ? a.entries[i] : b.entries[j];
+                progress.on_progress({0, 0, i + j, total, current.path.p});
+                last_report = now;
+            }
+        }
+        if (j == b.entries.size() || (i < a.entries.size() && key_of(a.entries[i]) < key_of(b.entries[j]))) {
+            classify.only_in_a(a.entries[i++]);
+        } else if (i == a.entries.size() || key_of(b.entries[j]) < key_of(a.entries[i])) {
+            classify.only_in_b(b.entries[j++]);
+        } else {
+            classify.in_both(a.entries[i++], b.entries[j++]);
+        }
+    }
+    progress.on_progress({0, 0, total, total, ""});
+
+    // Unbaselined and a translated link target leave the content unproven, not
+    // different; everything else is a real difference.
+    bool different = false;
+    for (const auto& [status, count] : result.counts) {
+        if (status != "Unbaselined" && status != "MetadataMismatch") {
+            different = true;
+        }
+    }
+    if (different) {
+        result.result = "DIFFERENT";
+    } else {
+        result.result = result.differences.empty() ? "IDENTICAL" : "IDENTICAL_WITH_WARNINGS";
+    }
+    return {};
+}
+
 std::expected<ArchiveComparison, CompareFailure> compare_archives(
     ArchiveStore& store,
     IFileSystemAccess& repository_files,
@@ -277,55 +333,9 @@ std::expected<ArchiveComparison, CompareFailure> compare_archives(
     result.label_b = record_b->label;
     result.revision_a = record_a->current_revision;
     result.revision_b = record_b->current_revision;
-    result.created_a = a.header.created;
-    result.created_b = b.header.created;
-    result.entries_a = a.entries.size();
-    result.entries_b = b.entries.size();
 
-    // Merge the two sorted lists by key: linear in the number of entries.
-    Classifier classify(a, b, result);
-    const std::uint64_t total = result.entries_a + result.entries_b;
-    progress.on_progress({0, 0, 0, total, ""});
-    auto last_report = std::chrono::steady_clock::now();
-    std::size_t i = 0;
-    std::size_t j = 0;
-    std::uint64_t steps = 0;
-    while (i < a.entries.size() || j < b.entries.size()) {
-        // Look at the clock and the token only every few thousand entries:
-        // a step is much cheaper than either.
-        if (++steps % 4096 == 0) {
-            if (cancel.cancelled()) {
-                return cancelled();
-            }
-            const auto now = std::chrono::steady_clock::now();
-            if (now - last_report >= std::chrono::milliseconds(250)) {
-                const auto& current = i < a.entries.size() ? a.entries[i] : b.entries[j];
-                progress.on_progress({0, 0, i + j, total, current.path.p});
-                last_report = now;
-            }
-        }
-        if (j == b.entries.size() || (i < a.entries.size() && key_of(a.entries[i]) < key_of(b.entries[j]))) {
-            classify.only_in_a(a.entries[i++]);
-        } else if (i == a.entries.size() || key_of(b.entries[j]) < key_of(a.entries[i])) {
-            classify.only_in_b(b.entries[j++]);
-        } else {
-            classify.in_both(a.entries[i++], b.entries[j++]);
-        }
-    }
-    progress.on_progress({0, 0, total, total, ""});
-
-    // Unbaselined and a translated link target leave the content unproven, not
-    // different; everything else is a real difference.
-    bool different = false;
-    for (const auto& [status, count] : result.counts) {
-        if (status != "Unbaselined" && status != "MetadataMismatch") {
-            different = true;
-        }
-    }
-    if (different) {
-        result.result = "DIFFERENT";
-    } else {
-        result.result = result.differences.empty() ? "IDENTICAL" : "IDENTICAL_WITH_WARNINGS";
+    if (auto compared = compare_manifests(a, b, result, cancel, progress); !compared) {
+        return std::unexpected(compared.error());
     }
     return result;
 }

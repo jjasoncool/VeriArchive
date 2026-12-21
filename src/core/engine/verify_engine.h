@@ -174,4 +174,9 @@ std::expected<VerifyOutcome, VerifyStop> verify_full(
     CancelToken& cancel,
     IProgressSink& progress);
 
+// Decision 0058: the warning of a verification whose media holds revision
+// `on_media` of the archive, newer than `latest`, the newest that the
+// repository records (R-89, ManifestRevisionRollback).
+std::string newer_revision_on_the_media(std::uint32_t on_media, std::uint32_t latest);
+
 } // namespace va

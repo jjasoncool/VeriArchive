@@ -3,6 +3,7 @@
 #include "common/archive_path.h"
 #include "core/engine/candidates.h"
 
+#include <algorithm>
 #include <optional>
 
 namespace va {
@@ -77,6 +78,22 @@ Attachments where_attached(std::span<const VolumeInfo> volumes, std::span<const 
         found.archives.push_back(std::move(attachment));
     }
     return found;
+}
+
+bool on_one_device(const VolumeInfo& a, const VolumeInfo& b)
+{
+    if (!a.volume_guid.empty() && a.volume_guid == b.volume_guid) {
+        return true;
+    }
+    for (const auto& device : a.devices) {
+        if (!device.device_ref.empty() &&
+            std::ranges::any_of(b.devices, [&](const PhysicalDeviceInfo& other) {
+                return other.device_ref == device.device_ref;
+            })) {
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace va

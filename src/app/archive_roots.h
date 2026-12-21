@@ -7,9 +7,11 @@
 // folder they write into, and refuse that folder (decision 0046, 0048).
 #include "common/types.h"
 #include "core/interfaces.h"
+#include "core/engine/attached.h"
 #include "core/repository/archive_store.h"
 
 #include <filesystem>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -37,5 +39,25 @@ struct AttachedArchiveRoot {
 // writes no more than a file of its own.
 std::vector<AttachedArchiveRoot> roots_holding(ArchiveStore& store, IFileSystemAccess& repository_files,
     IMediaEnumerator& media, const RepositoryLayout& layout, const std::filesystem::path& folder);
+
+// Decision 0058: the archives, retired ones included, whose roots identity
+// matching found (where_attached: `on_volumes`, the roots on each of
+// `volumes`) on a volume that is on one physical device with the volume that
+// holds the repository (on_one_device), each once and named as roots_holding
+// names it. Whoever holds that device holds the repository as well.
+std::vector<std::string> archives_beside_repository(ArchiveStore& store, const VolumeInfo& repository_volume,
+    std::span<const VolumeInfo> volumes, const std::vector<std::vector<AttachedRoot>>& on_volumes);
+
+// The same, from the volumes attached now and the archives' latest manifests
+// (load_candidate_pool), the repository's volume looked up as roots_holding
+// looks up a folder's (a drive letter made with subst as the folder it stands
+// for). None where the repository's volume, the volumes or the archives
+// cannot be read: nothing is said where it cannot be told.
+std::vector<std::string> archives_beside_repository(ArchiveStore& store, IFileSystemAccess& repository_files,
+    IMediaEnumerator& media, const RepositoryLayout& layout);
+
+// The warning that names them (Settings, `repo info`); empty where `labels` is.
+std::string repository_beside_archives(const std::filesystem::path& repository_root,
+    const std::vector<std::string>& labels);
 
 } // namespace va::app

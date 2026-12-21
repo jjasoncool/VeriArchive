@@ -1,4 +1,5 @@
 #include "test_support.h"
+#include "app/archive_roots.h"
 #include "app/history.h"
 #include "app/plain_words.h"
 #include "app/session.h"
@@ -6,6 +7,8 @@
 #include "app/unfinished_operations.h"
 #include "app/verify_report.h"
 #include "common/utf8.h"
+#include "core/engine/register_engine.h"
+#include "core/engine/transfer.h"
 
 #include <array>
 #include <filesystem>
@@ -1232,9 +1235,34 @@ void translation_tests()
     CHECK(chinese(va::app::item_detail_words("l -> f")) == "連結 → 檔案");
     CHECK(chinese.format("files: {}  empty directories: {}  links: {}  hashed bytes: {}", 2, 1, 0, 12) ==
           "檔案：2  空資料夾：1  連結：0  已計算雜湊位元組：12");
-    CHECK(chinese("warning: the media holds revision 2, newer than the repository's 1: "
-                  "the repository may have been rolled back") ==
-          "警告：媒體上有版次 2，比儲存庫的版次 1 新：儲存庫可能已被回復到較舊的狀態");
+    // Decision 0058: a newer revision on the media.
+    CHECK(chinese("warning: the media holds revision 2 of this archive, which this repository does not record (its "
+                  "latest is revision 1): unless this repository was restored from a backup older than revision 2, or "
+                  "revision 2 was registered through another repository, someone else wrote it onto the disk; do not "
+                  "import it") ==
+          "警告：媒體上有此封存的版次 2，但這個儲存庫沒有它的紀錄（最新的是版次 1）：除非這個儲存庫是從比版次 2 "
+          "更舊的備份還原的，或版次 2 是透過另一個儲存庫註冊的，否則它是別人寫到磁碟上的；請不要匯入它");
+    // Decision 0058: an import of a newer revision, and archives on the repository's device (sample paths).
+    CHECK(chinese("error: " + va::newer_revision_refused("ARCH-0007", "c0ffee00-0000-4000-8000-000000000007", 2, 1)) ==
+          "錯誤：ARCH-0007（c0ffee00-0000-4000-8000-000000000007）的版次 2 比這個儲存庫記錄的所有版次都新（最新的是版次 "
+          "1）；沒有匯入任何東西。只有在這個儲存庫是從比版次 2 更舊的備份還原的，或版次 2 是透過另一個儲存庫註冊的情況下，"
+          "較新的版次才是正確的；封存自己磁碟上的副本，可能是任何拿到過那個磁碟的人寫上去的。只有在您知道它從哪裡來時，"
+          "才加上 --newer-revision 匯入它");
+    CHECK(chinese("warning: what this revision changes cannot be listed: the manifest is missing") ==
+          "警告：無法列出這個版次變更了什麼：the manifest is missing");
+    CHECK(chinese("warning: " + va::archive_beside_repository("K:/SAMPLE/bin/data")) ==
+          "警告：此封存和儲存庫 K:/SAMPLE/bin/data 位在同一個實體裝置上：拿到這個裝置的人也就拿到了儲存庫，"
+          "可以同時更改封存和它的紀錄；請把儲存庫放在另一個裝置上");
+    CHECK(chinese.format("Warning: {}", chinese(va::app::repository_beside_archives("K:/SAMPLE/bin/data",
+                                            {"ARCH-0001"}))) ==
+          "警告：儲存庫 K:/SAMPLE/bin/data 和封存 ARCH-0001 位在同一個實體裝置上：拿到那個裝置的人也就拿到了儲存庫，"
+          "可以同時更改封存和它的紀錄；請把儲存庫放在另一個裝置上");
+    CHECK(chinese.format("Warning: {}", chinese(va::app::repository_beside_archives("K:/SAMPLE/bin/data",
+                                            {"ARCH-0001", "ARCH-0002"}))) ==
+          "警告：儲存庫 K:/SAMPLE/bin/data 和封存 ARCH-0001, ARCH-0002 位在同一個實體裝置上：拿到那個裝置的人也就拿到了"
+          "儲存庫，可以同時更改這些封存和它們的紀錄；請把儲存庫放在另一個裝置上");
+    CHECK(chinese("usage: import <file.vam> [--force-rollback] [--newer-revision]") ==
+          "用法：import <file.vam> [--force-rollback] [--newer-revision]");
     CHECK(chinese.format("repo_selected_by: {}", chinese("first-run:exe-dir")) ==
           "儲存庫選定方式：第一次使用（程式所在資料夾）");
     CHECK(chinese("error: Trusted keys must be an array") == "錯誤：設定檔中的 trusted_keys 必須是 JSON 陣列");

@@ -86,7 +86,7 @@ constexpr CatalogEntry entries[] = {
         "  history <uuid>\n"
         "  report <run_id> --out FILE.html\n"
         "  export-sha256sums <uuid> --out FILE\n"
-        "  export <uuid> --out DIR | import <file.vam> [--force-rollback]\n",
+        "  export <uuid> --out DIR | import <file.vam> [--force-rollback] [--newer-revision]\n",
         "用法：veriarchive-cli [--config P] [--repository P] [--lang en|zh-TW] [--json] <command>\n"
         "      veriarchive-cli --version\n"
         "\n"
@@ -105,7 +105,7 @@ constexpr CatalogEntry entries[] = {
         "  history <uuid>\n"
         "  report <run_id> --out FILE.html\n"
         "  export-sha256sums <uuid> --out FILE\n"
-        "  export <uuid> --out DIR | import <file.vam> [--force-rollback]\n"},
+        "  export <uuid> --out DIR | import <file.vam> [--force-rollback] [--newer-revision]\n"},
     // src/cli/cli_support.cpp
     {"error: {}", "錯誤：{}", Match::Cause},
     {"warning: {}", "警告：{}", Match::Cause},
@@ -643,7 +643,19 @@ constexpr CatalogEntry entries[] = {
     // src/cli/export_commands.cpp
     {"usage: export-sha256sums <uuid> --out FILE", "用法：export-sha256sums <uuid> --out FILE"},
     {"usage: export <uuid> --out DIR", "用法：export <uuid> --out DIR"},
-    {"usage: import <file.vam> [--force-rollback]", "用法：import <file.vam> [--force-rollback]"},
+    {"usage: import <file.vam> [--force-rollback] [--newer-revision]",
+        "用法：import <file.vam> [--force-rollback] [--newer-revision]"},
+    // Decision 0058: a revision newer than every one recorded, imported only when named.
+    {"revision {} of {} ({}) is newer than every revision this repository records (its latest is revision {}); "
+        "nothing was imported. A newer revision is right only where this repository was restored from a backup older "
+        "than revision {}, or revision {} was registered through another repository; a copy on the archive's own "
+        "disk may have been written there by anyone who had the disk. Import it with --newer-revision only where you "
+        "know where it came from",
+        "{1}（{2}）的版次 {0} 比這個儲存庫記錄的所有版次都新（最新的是版次 {3}）；沒有匯入任何東西。"
+        "只有在這個儲存庫是從比版次 {4} 更舊的備份還原的，或版次 {5} 是透過另一個儲存庫註冊的情況下，"
+        "較新的版次才是正確的；封存自己磁碟上的副本，可能是任何拿到過那個磁碟的人寫上去的。"
+        "只有在您知道它從哪裡來時，才加上 --newer-revision 匯入它"},
+    {"what this revision changes cannot be listed: {}", "無法列出這個版次變更了什麼：{}", Match::Cause},
     {"Wrote {} for {} revision {}. Check it from the archive root with: sha256sum -c <file>",
         "已寫入 {}，對應 {} 版次 {}。請在封存根目錄執行以下指令檢查：sha256sum -c <file>"},
     {"{}: no hash (unreadable at registration)", "{}：沒有雜湊（註冊時無法讀取）"},
@@ -2099,6 +2111,20 @@ constexpr CatalogEntry entries[] = {
     {"the manifest copy on the media could not be written: {}", "無法寫入清單檔的媒體副本：{}",
         Match::Cause},
     {"{} entries carry portability warnings", "{} 個項目帶有可攜性警告"},
+    // Decision 0058: an archive on the physical device that holds the repository.
+    {"this archive is on the same physical device as the repository {}: whoever holds this device holds the "
+        "repository as well and could change both the archive and its records; keep the repository on another device",
+        "此封存和儲存庫 {} 位在同一個實體裝置上：拿到這個裝置的人也就拿到了儲存庫，可以同時更改封存和它的紀錄；"
+        "請把儲存庫放在另一個裝置上"},
+    {"the repository {} is on the same physical device as the archive {}: whoever holds that device holds the "
+        "repository as well and could change both the archive and its records; keep the repository on another device",
+        "儲存庫 {} 和封存 {} 位在同一個實體裝置上：拿到那個裝置的人也就拿到了儲存庫，可以同時更改封存和它的紀錄；"
+        "請把儲存庫放在另一個裝置上"},
+    {"the repository {} is on the same physical device as the archives {}: whoever holds that device holds the "
+        "repository as well and could change both the archives and their records; keep the repository on another "
+        "device",
+        "儲存庫 {} 和封存 {} 位在同一個實體裝置上：拿到那個裝置的人也就拿到了儲存庫，可以同時更改這些封存和它們的紀錄；"
+        "請把儲存庫放在另一個裝置上"},
     // src/core/engine/verify_engine.cpp
     {"cannot list volumes: {}", "無法列出磁碟區：{}", Match::Cause},
     {"archive {} is not on any attached volume", "封存 {} 不在任何已連接的磁碟區上"},
@@ -2399,9 +2425,12 @@ constexpr CatalogEntry entries[] = {
         "驗證結果為通過（有警告），但無法記錄：{}；請以 `verify --full {} --resume {}` 繼續該執行，以記錄該版次",
         Match::Cause},
     {"media copy {} differs from the repository copy", "媒體副本 {} 與儲存庫中的副本不同"},
-    {"the media holds revision {}, newer than the repository's {}: "
-        "the repository may have been rolled back",
-        "媒體上有版次 {}，比儲存庫的版次 {} 新：儲存庫可能已被回復到較舊的狀態"},
+    // Decision 0058: a newer revision on the media.
+    {"the media holds revision {} of this archive, which this repository does not record (its latest is revision "
+        "{}): unless this repository was restored from a backup older than revision {}, or revision {} was registered "
+        "through another repository, someone else wrote it onto the disk; do not import it",
+        "媒體上有此封存的版次 {0}，但這個儲存庫沒有它的紀錄（最新的是版次 {1}）：除非這個儲存庫是從比版次 {2} "
+        "更舊的備份還原的，或版次 {3} 是透過另一個儲存庫註冊的，否則它是別人寫到磁碟上的；請不要匯入它"},
     {"no registered archive {}", "找不到已註冊的封存 {}"},
     {"the folder {} is empty, and no archive is registered there; if a volume is mounted at this folder, check that "
         "the device that holds it is attached",

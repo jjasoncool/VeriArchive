@@ -61,4 +61,10 @@ struct Attachments {
 // archive's root now (decision 0004).
 Attachments where_attached(std::span<const VolumeInfo> volumes, std::span<const ArchiveCandidate> candidates);
 
+// Decision 0058: whether two volumes are on one physical device, as their
+// devices tell it: they share a device (its device_ref), or they are the same
+// volume (its GUID). A volume whose devices the system does not name, and
+// that has no GUID, shares none.
+bool on_one_device(const VolumeInfo& a, const VolumeInfo& b);
+
 } // namespace va

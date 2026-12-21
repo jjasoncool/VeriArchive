@@ -17,6 +17,7 @@
 // the volumes that registrations are working on.
 #include "gui/gui_app.h"
 
+#include "app/archive_roots.h"
 #include "app/attached_devices.h"
 #include "app/unfinished_operations.h"
 #include "common/time.h"
@@ -24,12 +25,14 @@
 #include "core/engine/candidates.h"
 #include "platform/file_system.h"
 #include "platform/media_enumerator.h"
+#include "platform/platform_services.h"
 
 #include <algorithm>
 #include <chrono>
 #include <exception>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -144,6 +147,19 @@ void read_attached(const std::optional<RepositoryLayout>& layout, bool sample,
         used.push_back(volume.mount_point.empty() ? std::nullopt : app::volume_used_bytes(volume.mount_point));
     }
     result.read = attached_read(std::move(*attached), used, candidates, layout.has_value(), std::move(unread));
+    // Decision 0058: the archives on the physical device that holds the
+    // repository, from the volumes of this read and where it found the
+    // archives; nothing where the repository's volume cannot be read.
+    if (store && layout) {
+        if (const auto repository_volume = media->volume_for_path(platform::resolve_subst_drive(layout->root))) {
+            std::vector<VolumeInfo> volumes;
+            for (const auto& volume : result.read->volumes) {
+                volumes.push_back(volume.volume);
+            }
+            result.read->beside_repository =
+                app::archives_beside_repository(*store, *repository_volume, volumes, result.read->on_volumes);
+        }
+    }
     // Decision 0056: the confirmed device of each archive found MIGRATED at
     // one root, with its latest revision's carrier, which tells whether its
     // device is known by its own serial there.
@@ -203,6 +219,13 @@ void apply_read(GuiState& state, DevicesResult& result)
         std::erase_if(state.carriers_recorded, [&](const auto& recorded) { return recorded.second.at < poll.started; });
         show_attached(state);
         refresh_devices(state);
+        // Decision 0058: Settings warns of the archives on the repository's
+        // device from the latest read; one that comes back while Settings is
+        // shown (it was begun on Archives or Devices) is shown there at once.
+        if (const char* shown = state.stack ? gtk_stack_get_visible_child_name(GTK_STACK(state.stack)) : nullptr;
+            shown && std::string_view(shown) == "settings") {
+            refresh_settings(state);
+        }
     }
     if (std::exchange(poll.again, false)) {
         read_devices(state, DevicesReadWhy::Refresh);

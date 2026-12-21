@@ -4,9 +4,11 @@
 // protection (R-15) and indexes it. Labels may collide after import (R-88).
 // An imported manifest gets its name in the transaction that records its
 // revision, as a registration's and a relocation's do (decision 0030).
+#include "core/engine/compare_archives.h"
 #include "core/interfaces.h"
 #include "core/repository/archive_store.h"
 
+#include <optional>
 #include <string>
 
 namespace va {
@@ -41,6 +43,13 @@ struct ImportResult {
     // imported, which is the one recorded, was put back at its place
     // (decision 0028). The record and the index stay as they were.
     bool restored = false;
+    // Decision 0058: a revision of an archive the repository holds that is
+    // newer than every revision it records, imported because the operator
+    // named it (`newer_revision`): what it changes against the newest
+    // recorded (A that one, B this file), or why that cannot be listed
+    // (`unlisted`, a cause).
+    std::optional<ArchiveComparison> difference = {};
+    std::string unlisted = {};
 };
 
 struct ImportFailure {
@@ -54,6 +63,12 @@ struct ImportFailure {
     std::string failure_class;      // ManifestHashMismatch | ManifestRevisionRollback | RepositoryError; empty when refused
     std::string message;
     Kind kind = Kind::Failed;
+    // Decision 0058: refused because the revision is newer than every
+    // revision the repository records of the archive and the operator did not
+    // name it: what it changes against the newest recorded, as in
+    // ImportResult, or why that cannot be listed.
+    std::optional<ArchiveComparison> difference = {};
+    std::string unlisted = {};
 };
 
 // Copies the manifest under a temporary name and flushes it without a lock,
@@ -71,13 +86,27 @@ struct ImportFailure {
 // named in a write transaction that finds the record still naming that line,
 // and nothing else changes. Any other file is a ManifestHashMismatch.
 //
+// Decision 0058: a revision of an archive the repository holds that is newer
+// than every revision it records is compared with the newest recorded
+// (compare_manifests), and imported only with `newer_revision`; otherwise
+// nothing is imported (Kind::Refused, with the differences). Within one
+// repository the media never holds such a revision: it is right only where
+// the repository was restored from an older backup, or the revision was
+// registered through another repository.
+//
 // R-94: `progress` counts the entries read (items), then the manifest's bytes
 // copied; `cancel` is asked between them, between the pieces copied and while
 // the record waits for the write lock. A cancelled import records nothing,
 // and its copy, not yet at its name, goes (Kind::Cancelled).
 std::expected<ImportResult, ImportFailure> import_manifest(ArchiveStore& store,
     IFileSystemAccess& files, IFileWriter& writer, const RepositoryLayout& layout,
-    const std::filesystem::path& manifest, bool force_rollback, CancelToken& cancel, IProgressSink& progress);
+    const std::filesystem::path& manifest, bool force_rollback, CancelToken& cancel, IProgressSink& progress,
+    bool newer_revision = false);
+
+// Decision 0058: why an import of `revision` of the archive, newer than
+// `latest`, the newest that the repository records, imported nothing.
+std::string newer_revision_refused(const std::string& label, const Uuid& archive_uuid, std::uint32_t revision,
+    std::uint32_t latest);
 
 // identity.json (§B1.2 ArchiveIdentity), written by export and by the media copy (R-89).
 std::string identity_file_json(const Uuid& archive_uuid, const std::string& label,

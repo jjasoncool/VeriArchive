@@ -184,4 +184,8 @@ std::expected<RegisterOutcome, RegisterFailure> register_archive(
     CancelToken& cancel,
     IProgressSink& progress);
 
+// Decision 0058: the warning of a registration whose root is on the physical
+// device that holds the repository (on_one_device). The registration goes on.
+std::string archive_beside_repository(const std::filesystem::path& repository_root);
+
 } // namespace va

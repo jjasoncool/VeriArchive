@@ -73,6 +73,10 @@ struct AttachedRead {
     // whose serial the operator compares, with the sample identity for what
     // was recorded and that sample device for what is seen (migrated_place).
     bool attached_otherwise = false;
+    // Decision 0058: the archives whose roots are on the physical device that
+    // holds the repository (app::archives_beside_repository), which Settings
+    // warns of. None in the screenshot mode, and where it cannot be told.
+    std::vector<std::string> beside_repository;
 };
 
 // Puts one read together: where_attached of `candidates` (the archives whose

@@ -7,6 +7,7 @@
 #include "app/typed_path.h" // IWYU pragma: export (paths and roots typed on the command line, as in the GUI)
 #include "core/interfaces.h"
 #include "core/engine/candidates.h"
+#include "core/engine/compare_archives.h"
 #include "core/engine/device_alerts.h"
 #include "core/repository/archive_store.h"
 #include "core/repository/repository.h"
@@ -149,6 +150,12 @@ private:
 // stays in English. Warnings and failures are translated for text output.
 void print_json(const nlohmann::json& document);
 void print_warning(const app::Text& text, const std::string& message);
+
+// Two compared archives, or two revisions of one (decision 0058's import of a
+// newer revision), as `archive compare` gives them: in --json, and as text on
+// stdout (archive_commands.cpp).
+nlohmann::json comparison_json(const ArchiveComparison& comparison);
+void print_comparison(const app::Text& text, const ArchiveComparison& comparison);
 int report_failure(const Arguments& arguments, const Failure& failure);
 
 } // namespace va::cli

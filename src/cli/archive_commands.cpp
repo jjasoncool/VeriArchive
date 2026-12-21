@@ -617,6 +617,8 @@ nlohmann::json compared_archive_json(const Uuid& uuid, const std::string& label,
     return {{"uuid", uuid}, {"label", label}, {"revision", revision}, {"created", created}};
 }
 
+} // namespace
+
 nlohmann::json comparison_json(const ArchiveComparison& comparison)
 {
     auto differences = nlohmann::json::array();
@@ -669,6 +671,8 @@ void print_comparison(const app::Text& text, const ArchiveComparison& comparison
     }
     std::cout << "  " << text(compare_scope) << '\n';
 }
+
+namespace {
 
 // `archive compare <uuid> <uuid>`: whether two archives hold the same entries,
 // from their manifests in the repository; no media is read (decision 0020).

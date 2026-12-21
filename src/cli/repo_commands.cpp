@@ -5,6 +5,7 @@
 // repository cannot be opened.
 #include "cli/commands.h"
 
+#include "app/archive_roots.h"
 #include "app/history.h"
 #include "app/plain_words.h"
 #include "app/session.h"
@@ -14,9 +15,12 @@
 #include "core/repository/repository.h"
 #include "platform/file_system.h"
 #include "platform/interrupt.h"
+#include "platform/media_enumerator.h"
 
 #include <iostream>
 #include <optional>
+#include <string>
+#include <vector>
 
 namespace va::cli {
 namespace {
@@ -33,9 +37,28 @@ nlohmann::json copies_json(const RepositoryLayout& layout)
     return copies;
 }
 
+// Decision 0058: the archives whose roots are on the physical device that
+// holds the repository, as the volumes attached now and the archives' latest
+// manifests tell it; none where it cannot be told.
+std::vector<std::string> archives_beside(const RepositoryLayout& layout)
+{
+    auto store = ArchiveStore::open_read_only(layout);
+    if (!store) {
+        return {};
+    }
+    const auto files = platform::make_file_system_access();
+    const auto media = platform::make_media_enumerator();
+    return app::archives_beside_repository(*store, *files, *media, layout);
+}
+
 int info(const Arguments& arguments, const Session& session)
 {
     const auto& context = session.context;
+    // Decision 0058: on stderr, as the warnings of the open are, also with --json.
+    const auto beside = archives_beside(context.repo);
+    if (!beside.empty()) {
+        print_warning(arguments.text, app::repository_beside_archives(context.repo.root, beside));
+    }
     // Where each copy of the database kept before an upgrade is, for as long
     // as it is in RepositoryRoot (decision 0032), not only at the open that
     // made it: the files themselves say it.
@@ -47,6 +70,7 @@ int info(const Arguments& arguments, const Session& session)
             {"config_file", path_to_utf8(context.config_file)},
             {"app_version", program_version()},
             {"database_copies_before_upgrade", copies_json(context.repo)},
+            {"archives_on_repository_device", beside},
         });
     } else {
         const auto& text = arguments.text;

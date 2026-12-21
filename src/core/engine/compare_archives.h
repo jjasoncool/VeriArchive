@@ -23,6 +23,7 @@
 //
 // What is compared is what each registration read. Whether the disks still
 // hold it is what FULL verification of each archive proves.
+#include "core/engine/recorded_manifest.h"
 #include "core/interfaces.h"
 #include "core/repository/archive_store.h"
 
@@ -89,5 +90,14 @@ std::expected<ArchiveComparison, CompareFailure> compare_archives(
     const Uuid& archive_b,
     CancelToken& cancel,
     IProgressSink& progress);
+
+// Two manifests compared entry by entry, as compare_archives compares the
+// current revisions of two archives (A the reference): fills `result`'s
+// counts, differences, `same`, result, entries and created; the caller names
+// the archives and revisions. Decision 0058: `import` compares a revision
+// newer than every one recorded with the newest recorded. Cancelled: the
+// failure class "Cancelled".
+std::expected<void, CompareFailure> compare_manifests(const RecordedManifest& a, const RecordedManifest& b,
+    ArchiveComparison& result, CancelToken& cancel, IProgressSink& progress);
 
 } // namespace va

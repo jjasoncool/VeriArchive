@@ -1,5 +1,6 @@
 #include "app/archive_roots.h"
 
+#include "common/utf8.h"
 #include "core/engine/attached.h"
 #include "core/engine/candidates.h"
 #include "platform/platform_services.h"
@@ -9,6 +10,18 @@
 #include <utility>
 
 namespace va::app {
+namespace {
+
+// The archive's record's label, or the start of its uuid where it has none.
+std::string label_of(ArchiveStore& store, const Uuid& archive_uuid)
+{
+    if (const auto record = store.find_archive(archive_uuid); record && *record && !(*record)->label.empty()) {
+        return (*record)->label;
+    }
+    return archive_uuid.substr(0, 8);
+}
+
+} // namespace
 
 std::vector<AttachedArchiveRoot> roots_holding(ArchiveStore& store, IFileSystemAccess& repository_files,
     IMediaEnumerator& media, const RepositoryLayout& layout, const std::filesystem::path& folder)
@@ -57,15 +70,68 @@ std::vector<AttachedArchiveRoot> roots_holding(ArchiveStore& store, IFileSystemA
             if (!holds(root.root) || !listed.insert(root.archive_uuid).second) {
                 continue;
             }
-            std::string label = root.archive_uuid.substr(0, 8);
-            if (const auto record = store.find_archive(root.archive_uuid);
-                record && *record && !(*record)->label.empty()) {
-                label = (*record)->label;
-            }
-            holding.push_back({root.root, label});
+            holding.push_back({root.root, label_of(store, root.archive_uuid)});
         }
     }
     return holding;
+}
+
+std::vector<std::string> archives_beside_repository(ArchiveStore& store, const VolumeInfo& repository_volume,
+    std::span<const VolumeInfo> volumes, const std::vector<std::vector<AttachedRoot>>& on_volumes)
+{
+    std::vector<std::string> labels;
+    std::set<Uuid> listed;
+    for (std::size_t index = 0; index < volumes.size() && index < on_volumes.size(); ++index) {
+        if (!on_one_device(repository_volume, volumes[index])) {
+            continue;
+        }
+        for (const auto& root : on_volumes[index]) {
+            if (listed.insert(root.archive_uuid).second) {
+                labels.push_back(label_of(store, root.archive_uuid));
+            }
+        }
+    }
+    return labels;
+}
+
+std::vector<std::string> archives_beside_repository(ArchiveStore& store, IFileSystemAccess& repository_files,
+    IMediaEnumerator& media, const RepositoryLayout& layout)
+{
+    const auto repository_volume = media.volume_for_path(platform::resolve_subst_drive(layout.root));
+    if (!repository_volume) {
+        return {};
+    }
+    const auto volumes = media.volumes();
+    if (!volumes) {
+        return {};
+    }
+    const auto pool = load_candidate_pool(store, repository_files, layout);
+    if (!pool) {
+        return {};
+    }
+    return archives_beside_repository(
+        store, *repository_volume, *volumes, where_attached(*volumes, pool->candidates).volumes);
+}
+
+std::string repository_beside_archives(const std::filesystem::path& repository_root,
+    const std::vector<std::string>& labels)
+{
+    if (labels.empty()) {
+        return {};
+    }
+    std::string named;
+    for (const auto& label : labels) {
+        named += (named.empty() ? "" : ", ") + label;
+    }
+    const auto repository = path_to_utf8(repository_root);
+    if (labels.size() == 1) {
+        return "the repository " + repository + " is on the same physical device as the archive " + named +
+               ": whoever holds that device holds the repository as well and could change both the archive and its "
+               "records; keep the repository on another device";
+    }
+    return "the repository " + repository + " is on the same physical device as the archives " + named +
+           ": whoever holds that device holds the repository as well and could change both the archives and their "
+           "records; keep the repository on another device";
 }
 
 } // namespace va::app

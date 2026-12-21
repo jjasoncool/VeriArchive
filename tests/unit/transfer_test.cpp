@@ -20,6 +20,7 @@
 #include <iterator>
 #include <semaphore>
 #include <set>
+#include <string_view>
 #include <thread>
 #include <utility>
 
@@ -289,17 +290,17 @@ const va::Uuid sample_uuid = "c0ffee00-0000-4000-8000-000000000030";
 // export of another repository holds it (sample data): three files, and
 // `host` in its `created_by`, which tells two manifests of one revision apart.
 std::filesystem::path sample_manifest(test::TestRepository& repository, const std::filesystem::path& directory,
-    std::uint32_t revision, const std::string& host)
+    std::uint32_t revision, const std::string& host, std::string_view b_content = "b (sample data)")
 {
     std::filesystem::create_directories(directory);
     const auto path = directory / std::format("r{:04}.vam", revision);
     va::ManifestWriter writer(*repository.writer, *repository.files, path, 0);
-    const std::pair<const char*, const char*> files[] = {
-        {"a.txt", "a (sample data)"}, {"b.txt", "b (sample data)"}, {"photos/c.jpg", "c (sample data)"}};
+    const std::pair<std::string_view, std::string_view> files[] = {
+        {"a.txt", "a (sample data)"}, {"b.txt", b_content}, {"photos/c.jpg", "c (sample data)"}};
     for (const auto& [name, content] : files) {
         va::Entry entry;
-        entry.path.p = name;
-        entry.size = std::string_view(content).size();
+        entry.path.p = std::string(name);
+        entry.size = content.size();
         entry.mtime_ns = 1'700'000'000'000'000'000;
         entry.b3 = va::blake3_hex(content);
         entry.sha256 = va::sha256_hex(content);
@@ -338,11 +339,14 @@ std::filesystem::path recorded_path(const test::TestRepository& repository, std:
     return va::manifest_path(repository.context.repo.manifests(), sample_uuid, revision);
 }
 
+// The sample revisions stand for revisions registered through another
+// repository, so a newer one is named (decision 0058); decision 0058's own
+// tests pass `newer_revision` false.
 std::expected<va::ImportResult, va::ImportFailure> import(test::TestRepository& repository, va::ArchiveStore& store,
-    const std::filesystem::path& manifest, bool force_rollback = false)
+    const std::filesystem::path& manifest, bool force_rollback = false, bool newer_revision = true)
 {
     return va::import_manifest(store, *repository.files, *repository.writer, repository.context.repo, manifest,
-        force_rollback, test::not_cancelled(), test::no_progress());
+        force_rollback, test::not_cancelled(), test::no_progress(), newer_revision);
 }
 
 // How an import that finds its revision recorded stops.
@@ -895,6 +899,62 @@ void chunk_lines_travel_with_export_and_import()
           loaded->entries.back().chunks == test::chunk_hashes(big, chunk_size));
 }
 
+// Decision 0058: a revision newer than every one recorded of an archive the
+// repository holds is compared with the newest recorded and imported only
+// where it is named. Sample data: revision 2 stands for a manifest written
+// onto the archive's disk by whoever had it, after changing b.txt.
+void a_newer_revision_is_imported_only_when_named()
+{
+    test::TestRepository repository;
+    auto store = repository.store();
+    // A new archive is imported as before.
+    const auto r1 = sample_manifest(repository, exports_of(repository, "r1"), 1, "host");
+    const auto first = import(repository, store, r1, false, false);
+    CHECK(first && first->new_archive && !first->difference && first->unlisted.empty());
+
+    const auto changed = "b, changed by whoever had the disk (sample data)";
+    const auto r2 = sample_manifest(repository, exports_of(repository, "r2"), 2, "host", changed);
+    const auto refused = import(repository, store, r2, false, false);
+    CHECK(!refused && refused.error().kind == va::ImportFailure::Kind::Refused &&
+          refused.error().failure_class.empty() &&
+          refused.error().message == va::newer_revision_refused("ARCH-0007", sample_uuid, 2, 1));
+    CHECK(!refused && refused.error().difference && refused.error().unlisted.empty());
+    if (!refused && refused.error().difference) {
+        const auto& difference = *refused.error().difference;
+        CHECK(difference.result == "DIFFERENT" && difference.revision_a == 1 && difference.revision_b == 2 &&
+              difference.archive_a == sample_uuid && difference.archive_b == sample_uuid && difference.same == 2 &&
+              difference.differences.size() == 1 && difference.differences.front().path == "b.txt" &&
+              difference.differences.front().status == "Modified");
+    }
+    // Nothing was recorded or put into the repository.
+    const auto revision = store.revision(sample_uuid, 2);
+    CHECK(revision && !*revision);
+    const auto archive = store.find_archive(sample_uuid);
+    CHECK(archive && *archive && (*archive)->current_revision == 1);
+    CHECK(names_in(recorded_path(repository, 1).parent_path()) == std::set<std::string>{"r0001.vam"});
+
+    // Named, it is imported, and says what it changes.
+    const auto named = import(repository, store, r2, false, true);
+    CHECK(named && named->revision == 2 && !named->new_archive && named->difference &&
+          named->difference->differences.size() == 1 && named->unlisted.empty());
+    check_recorded_as(repository, store, 2, r2);
+    // Recorded now: imported again, it is already present, and nothing is compared.
+    const auto again = import(repository, store, r2, false, false);
+    CHECK(again && again->already_present && !again->difference);
+    // A revision with the content of the newest recorded (as a relocation's) differs in nothing.
+    const auto r3 = sample_manifest(repository, exports_of(repository, "r3"), 3, "host", changed);
+    const auto identical = import(repository, store, r3, false, false);
+    CHECK(!identical && identical.error().kind == va::ImportFailure::Kind::Refused && identical.error().difference &&
+          identical.error().difference->result == "IDENTICAL" && identical.error().difference->differences.empty());
+
+    // Where the newest recorded manifest cannot be used, nothing is listed, and why.
+    std::filesystem::remove(recorded_path(repository, 2));
+    const auto unlisted = import(repository, store, r3, false, false);
+    CHECK(!unlisted && unlisted.error().kind == va::ImportFailure::Kind::Refused && !unlisted.error().difference &&
+          !unlisted.error().unlisted.empty() &&
+          unlisted.error().message == va::newer_revision_refused("ARCH-0007", sample_uuid, 3, 2));
+}
+
 } // namespace
 
 void transfer_tests()
@@ -911,4 +971,5 @@ void transfer_tests()
     an_import_indexes_the_entries_it_validated();
     import_and_export_report_progress_and_stop_when_cancelled();
     chunk_lines_travel_with_export_and_import();
+    a_newer_revision_is_imported_only_when_named();
 }

@@ -625,7 +625,10 @@ std::string root_may_belong_to(const CandidatesFailure& failure)
 
 // R-89: a manifest copy on the media is compared with the repository copy. A
 // different copy of the same revision is a warning; a valid copy of a *newer*
-// revision means the repository may have been rolled back, which fails the run.
+// revision fails the run. Within one repository the media never holds a
+// revision it does not record (registration writes the copy once its record
+// is committed), so the message names the two innocent causes, which the
+// operator knows of, and otherwise someone who had the disk (decision 0058).
 void check_media_copies(VerifyServices& services, const std::filesystem::path& root, VerifyOutcome& outcome)
 {
     const auto directory = root / ".veriarchive";
@@ -655,15 +658,22 @@ void check_media_copies(VerifyServices& services, const std::filesystem::path& r
             const auto reader = ManifestReader::open(services.archive_files, directory / file.native_name);
             if (reader && reader->header().archive_uuid == outcome.archive_uuid) {
                 outcome.failure_classes.push_back("ManifestRevisionRollback");
-                outcome.warnings.push_back("the media holds revision " + std::to_string(revision) +
-                                           ", newer than the repository's " + std::to_string(outcome.revision) +
-                                           ": the repository may have been rolled back");
+                outcome.warnings.push_back(newer_revision_on_the_media(revision, outcome.revision));
             }
         }
     }
 }
 
 } // namespace
+
+std::string newer_revision_on_the_media(std::uint32_t on_media, std::uint32_t latest)
+{
+    const auto n = std::to_string(on_media);
+    return "the media holds revision " + n + " of this archive, which this repository does not record (its latest "
+           "is revision " + std::to_string(latest) + "): unless this repository was restored from a backup older "
+           "than revision " + n + ", or revision " + n + " was registered through another repository, someone else "
+           "wrote it onto the disk; do not import it";
+}
 
 std::expected<VerifyOutcome, VerifyStop> verify_full(
     VerifyServices& services,

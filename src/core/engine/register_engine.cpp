@@ -6,6 +6,7 @@
 #include "common/unicode.h"
 #include "common/uuid.h"
 #include "core/engine/add_chunk_hashes.h"
+#include "core/engine/attached.h"
 #include "core/hash/hash_pipeline.h"
 #include "core/engine/heartbeat.h"
 #include "core/engine/recorded_manifest.h"
@@ -645,6 +646,13 @@ std::expected<LostManifest, RegisterFailure> lost_manifest_target(RegisterServic
 
 } // namespace
 
+std::string archive_beside_repository(const std::filesystem::path& repository_root)
+{
+    return "this archive is on the same physical device as the repository " + path_to_utf8(repository_root) +
+           ": whoever holds this device holds the repository as well and could change both the archive and its "
+           "records; keep the repository on another device";
+}
+
 std::expected<RegisterOutcome, RegisterFailure> register_archive(
     RegisterServices& services,
     const RegisterRequest& request,
@@ -721,6 +729,14 @@ std::expected<RegisterOutcome, RegisterFailure> register_archive(
         return fail(Kind::Media, root_subpath.error().message);
     }
     const MediaEvidence evidence{current_timestamp(), *volume, std::nullopt};
+    // Decision 0058: a root on the physical device that holds the repository
+    // is told, never refused: whoever holds that device holds the repository
+    // as well. Nothing is said where the repository's volume cannot be told.
+    std::optional<std::string> beside_repository;
+    if (const auto repository_volume = services.media.volume_for_path(services.layout.root);
+        repository_volume && on_one_device(*volume, *repository_volume)) {
+        beside_repository = archive_beside_repository(services.layout.root);
+    }
 
     const auto pending = find_pending(store, request.root);
     if (!pending) {
@@ -1413,6 +1429,9 @@ std::expected<RegisterOutcome, RegisterFailure> register_archive(
     outcome.revision = plan.revision;
     outcome.lost_revision = plan.lost_revision;
     outcome.devices = observed.devices;
+    if (beside_repository) {
+        outcome.warnings.push_back(*beside_repository);
+    }
 
     ManifestHeader header;
     header.archive_uuid = plan.archive_uuid;

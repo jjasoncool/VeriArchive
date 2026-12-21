@@ -1069,7 +1069,10 @@ run_cli("0" import "${WORK}/export/r0001.vam")
 set(GLOBAL --config "${WORK}/config.json")
 run_cli("0" --repository "${WORK}/repo2" archive list)
 run_cli("0" --lang en repo info)
-if(NOT last_errors STREQUAL "")
+# Only the warning of a changed uuid is looked for: the archives of this test
+# are on the device that holds its repository, which repo info warns of
+# (decision 0058) where the system names the device.
+if(last_errors MATCHES "repository_uuid changed")
     message(FATAL_ERROR "a command on another repository changed what the pinned one says:\n${last_errors}")
 endif()
 set(GLOBAL --config "${WORK}/config2.json")
@@ -1089,16 +1092,27 @@ set(BLOCKER "${WORK}/repo2/manifests/${archive_uuid}/r0002.vam")
 file(MAKE_DIRECTORY "${BLOCKER}")
 run_cli("11" register "${ROOT}" --new-revision)
 file(REMOVE_RECURSE "${BLOCKER}")
+# Decision 0058: revision 2 is newer than every revision the second repository
+# records, so it is imported only where it is named, and what it changes
+# against revision 1 is listed first (the files this test changed since).
 run_cli("12" --lang en import "${WORK}/export2/r0002.vam")
+if(NOT last_errors MATCHES "is newer than every revision this repository records"
+        OR NOT last_errors MATCHES "--newer-revision"
+        OR NOT last_output MATCHES "COMPARE DIFFERENT"
+        OR NOT last_output MATCHES "Modified  readme.txt")
+    message(FATAL_ERROR "import of a newer revision without --newer-revision:\n${last_output}\n${last_errors}")
+endif()
+run_cli("12" --lang en import "${WORK}/export2/r0002.vam" --newer-revision)
 if(NOT last_errors MATCHES "is creating revision 2; nothing was imported"
         OR NOT last_errors MATCHES "archive abandon-registration ${archive_uuid}")
     message(FATAL_ERROR "import over a registration's saved files:\n${last_errors}")
 endif()
 run_cli("0" archive abandon-registration "${archive_prefix}" --confirm)
-run_cli("0" import "${WORK}/export2/r0002.vam" --json)
+run_cli("0" import "${WORK}/export2/r0002.vam" --newer-revision --json)
 string(JSON imported_revision GET "${last_output}" revision)
 string(JSON imported_before GET "${last_output}" already_present)
-if(NOT imported_revision EQUAL 2 OR imported_before)
+string(JSON imported_compared GET "${last_output}" difference result)
+if(NOT imported_revision EQUAL 2 OR imported_before OR NOT imported_compared STREQUAL "DIFFERENT")
     message(FATAL_ERROR "import after the registration was abandoned:\n${last_output}")
 endif()
 
@@ -1492,7 +1506,8 @@ file(REMOVE_RECURSE "${LARGE}")
 
 set(GOLDEN "${CMAKE_CURRENT_LIST_DIR}/../golden")
 run_cli("0" import "${GOLDEN}/golden_r0002.vam")
-run_cli("0" import "${GOLDEN}/golden_chunks_r0003.vam")
+# Revision 3 is newer than revision 2, the one recorded: named (decision 0058).
+run_cli("0" import "${GOLDEN}/golden_chunks_r0003.vam" --newer-revision)
 set(golden_uuid "28ff645e-a220-4aac-ae0b-6c328bf1a2b3")
 set(golden_root "4f3f8bde47f06d709c9cabfa80f703e95f895b071409fec0509f58d6fb1eccbc")
 run_cli("0" archive show "${golden_uuid}" --json)
@@ -1547,7 +1562,8 @@ run_cli("0;2" register "${LATER}" --new-revision)
 run_cli("0;2" register "${LATER}" --new-revision)
 run_cli("0" export "${later_prefix}" --out "${WORK}/export-later3")
 set(GLOBAL --config "${WORK}/config2.json")
-run_cli("0" import "${WORK}/export-later3/r0003.vam")
+# Registered through the first repository: named (decision 0058).
+run_cli("0" import "${WORK}/export-later3/r0003.vam" --newer-revision)
 set(later_registration "would create revision 2, but the archive now has a later revision (3); the registration can no longer finish: abandon it with `archive abandon-registration ${later_uuid}`")
 set(later_relocation "verifies revision 1, but the archive now has a later revision (3); the relocation can no longer finish: abandon it with `archive abandon-relocation ${later_uuid}`, then relocate again")
 foreach(refused IN ITEMS "register;${LATER};--resume" "register;${LATER};--new-revision"

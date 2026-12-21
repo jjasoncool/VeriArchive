@@ -3,11 +3,15 @@
 #include "engine_fixture.h"
 #include "manifest_samples.h"
 
+#include "app/archive_roots.h"
 #include "app/refusal_in_window.h"
 #include "common/shell_argument.h"
 #include "common/time.h"
+#include "common/utf8.h"
 #include "core/engine/abandon_registration.h"
 #include "core/engine/archive_status.h"
+#include "core/engine/attached.h"
+#include "core/engine/candidates.h"
 #include "core/engine/heartbeat.h"
 #include "core/engine/rebuild_index.h"
 #include "core/engine/registration_attempt.h"
@@ -735,6 +739,74 @@ void media_copy_is_written_and_checked()
     CHECK(verified && verified->result == "FAILED");
     CHECK(verified && std::find(verified->failure_classes.begin(), verified->failure_classes.end(),
                           "ManifestRevisionRollback") != verified->failure_classes.end());
+    // Decision 0058: it names the innocent causes, and otherwise someone who had the disk.
+    CHECK(verified && std::find(verified->warnings.begin(), verified->warnings.end(),
+                          "the media holds revision 2 of this archive, which this repository does not record (its "
+                          "latest is revision 1): unless this repository was restored from a backup older than "
+                          "revision 2, or revision 2 was registered through another repository, someone else wrote "
+                          "it onto the disk; do not import it") != verified->warnings.end());
+}
+
+// Decision 0058: a root on the physical device that holds the repository is
+// told, never refused; a root on another device is not (sample devices: the
+// repository's volume stands at the repository's own folder, as a second
+// partition of the archive's device or as a volume of another device).
+void a_root_beside_the_repository_is_told()
+{
+    for (const bool beside : {true, false}) {
+        Fixture fixture;
+        fixture.archive.add_file("a.txt", "a");
+        fixture.media.volume.devices.front().device_ref = "SAMPLE-DEVICE-1";
+        auto repository_volume = test::fake_volume(fixture.repository.context.repo.root);
+        repository_volume.filesystem_uuid = "5555666677778888";
+        repository_volume.filesystem_uuid_short = "77778888";
+        repository_volume.volume_label = "SAMPLE REPOSITORY";
+        repository_volume.devices.front().device_ref = beside ? "SAMPLE-DEVICE-1" : "SAMPLE-DEVICE-2";
+        repository_volume.devices.front().serial = beside ? "SERIAL-1" : "SERIAL-2";
+        fixture.media.extra_volumes.push_back(repository_volume);
+        const auto registered = fixture.run(at("/vol"));
+        const auto warning = va::archive_beside_repository(fixture.repository.context.repo.root);
+        CHECK(registered && std::ranges::count(registered->warnings, warning) == (beside ? 1 : 0));
+        CHECK(registered && registered->revision == 1);
+    }
+}
+
+// Decision 0058: Settings and `repo info` name the archives that identity
+// matching finds on the device that holds the repository (sample devices).
+void archives_beside_the_repository_are_named()
+{
+    Fixture fixture;
+    fixture.archive.add_file("a.txt", "a");
+    fixture.media.volume.devices.front().device_ref = "SAMPLE-DEVICE-1";
+    const auto registered = fixture.run(at("/vol"));
+    const auto pool =
+        va::load_candidate_pool(fixture.store, *fixture.repository.files, fixture.repository.context.repo);
+    CHECK(registered && pool);
+    if (!registered || !pool) {
+        return;
+    }
+    const std::vector<va::VolumeInfo> volumes{fixture.media.volume};
+    const auto on_volumes = va::where_attached(volumes, pool->candidates).volumes;
+    auto repository_volume = test::fake_volume(fixture.repository.context.repo.root);
+    repository_volume.devices.front().device_ref = "SAMPLE-DEVICE-1";
+    CHECK(va::app::archives_beside_repository(fixture.store, repository_volume, volumes, on_volumes) ==
+          std::vector<std::string>{registered->label});
+    repository_volume.devices.front().device_ref = "SAMPLE-DEVICE-2";
+    CHECK(va::app::archives_beside_repository(fixture.store, repository_volume, volumes, on_volumes).empty());
+
+    const auto root = fixture.repository.context.repo.root;
+    const auto repository = va::path_to_utf8(root);
+    CHECK(va::app::repository_beside_archives(root, {}).empty());
+    CHECK(va::app::repository_beside_archives(root, {"ARCH-0001"}) ==
+          "the repository " + repository +
+              " is on the same physical device as the archive ARCH-0001: whoever holds that device holds the "
+              "repository as well and could change both the archive and its records; keep the repository on another "
+              "device");
+    CHECK(va::app::repository_beside_archives(root, {"ARCH-0001", "ARCH-0002"}) ==
+          "the repository " + repository +
+              " is on the same physical device as the archives ARCH-0001, ARCH-0002: whoever holds that device holds "
+              "the repository as well and could change both the archives and their records; keep the repository on "
+              "another device");
 }
 
 // §B10 last row: an identity file naming another archive was copied.
@@ -4080,6 +4152,8 @@ void register_engine_tests()
     a_plan_recorded_with_a_trailing_separator_is_found();
     media_copy_is_written_and_checked();
     copied_identity_file_fails();
+    a_root_beside_the_repository_is_told();
+    archives_beside_the_repository_are_named();
     unidentifiable_volume_fails();
     plan_records_totals_and_updated();
     a_resumed_registration_counts_what_it_reuses();

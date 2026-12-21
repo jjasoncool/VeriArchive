@@ -190,10 +190,33 @@ void volumes_without_a_mount_point_hold_nothing()
     CHECK(none.archives.empty() && none.volumes.empty());
 }
 
+// Decision 0058: two volumes are on one device where they share a device, or
+// are the same volume (sample volumes and devices).
+void volumes_on_one_device()
+{
+    const auto volume = [](const std::string& guid, std::vector<std::string> refs) {
+        va::VolumeInfo info;
+        info.volume_guid = guid;
+        for (auto& ref : refs) {
+            va::PhysicalDeviceInfo device;
+            device.device_ref = std::move(ref);
+            info.devices.push_back(std::move(device));
+        }
+        return info;
+    };
+    CHECK(va::on_one_device(volume("{SAMPLE-1}", {"SAMPLE-DEVICE-1"}), volume("{SAMPLE-2}", {"SAMPLE-DEVICE-1"})));
+    CHECK(va::on_one_device(volume("{SAMPLE-1}", {}), volume("{SAMPLE-1}", {})));
+    CHECK(va::on_one_device(volume("", {"SAMPLE-DEVICE-1", "SAMPLE-DEVICE-2"}), volume("", {"SAMPLE-DEVICE-2"})));
+    CHECK(!va::on_one_device(volume("{SAMPLE-1}", {"SAMPLE-DEVICE-1"}), volume("{SAMPLE-2}", {"SAMPLE-DEVICE-2"})));
+    CHECK(!va::on_one_device(volume("", {}), volume("", {})));
+    CHECK(!va::on_one_device(volume("", {""}), volume("", {""})));
+}
+
 } // namespace
 
 void attached_tests()
 {
+    volumes_on_one_device();
     matched_archives_are_attached_at_their_roots();
     another_device_with_the_filesystem_is_migrated();
     an_archive_on_several_volumes_is_ambiguous();

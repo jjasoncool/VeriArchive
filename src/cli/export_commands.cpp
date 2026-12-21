@@ -1,12 +1,14 @@
 // Moving data out of and into the repository:
 //  - `export-sha256sums <uuid> --out FILE`: GNU sha256sum file for the latest
 //    revision (R-67); check it from the archive root with `sha256sum -c FILE`.
-//  - `export <uuid> --out DIR` and `import <file.vam> [--force-rollback]` (R-87;
-//    an import exits 12 when another operation records its revision first, or
-//    a registration with saved files creates it, decision 0030; an import of a
-//    recorded revision whose manifest is missing, cannot be read or is not the
-//    one recorded restores it from a file that is the one recorded, decision
-//    0028).
+//  - `export <uuid> --out DIR` and `import <file.vam> [--force-rollback]
+//    [--newer-revision]` (R-87; an import exits 12 when another operation
+//    records its revision first, or a registration with saved files creates
+//    it, decision 0030, or the revision is newer than every one recorded of
+//    its archive and --newer-revision is not given, decision 0058, which lists
+//    what it changes; an import of a recorded revision whose manifest is
+//    missing, cannot be read or is not the one recorded restores it from a
+//    file that is the one recorded, decision 0028).
 #include "cli/commands.h"
 
 #include "common/utf8.h"
@@ -119,13 +121,30 @@ int export_command(const Arguments& arguments)
     return exit_code::passed;
 }
 
+namespace {
+
+// Decision 0058: what a revision newer than every one recorded changes against
+// the newest recorded, as `archive compare` lists two archives' differences,
+// or, on stderr, why that cannot be listed.
+void print_difference(const Arguments& arguments, const std::optional<ArchiveComparison>& difference,
+    const std::string& unlisted)
+{
+    if (difference) {
+        print_comparison(arguments.text, *difference);
+    } else {
+        print_warning(arguments.text, "what this revision changes cannot be listed: " + unlisted);
+    }
+}
+
+} // namespace
+
 int import_command(const Arguments& arguments)
 {
-    if (const auto problem = check_options(arguments, {"--force-rollback"}, {})) {
+    if (const auto problem = check_options(arguments, {"--force-rollback", "--newer-revision"}, {})) {
         return report_failure(arguments, *problem);
     }
     if (arguments.words.size() != 2) {
-        return report_failure(arguments, {exit_code::usage, "usage: import <file.vam> [--force-rollback]"});
+        return report_failure(arguments, {exit_code::usage, "usage: import <file.vam> [--force-rollback] [--newer-revision]"});
     }
     auto session = open_session(arguments, false);
     if (!session) {
@@ -141,26 +160,52 @@ int import_command(const Arguments& arguments)
     const platform::CancelOnInterrupt interrupt(cancel);
     CliProgress progress(arguments, ProgressUnit::manifest);
     const auto imported = import_manifest(*store, *files, *session->writer, session->context.repo,
-        app::typed_path(arguments.words[1]), arguments.has("--force-rollback"), cancel, progress);
+        app::typed_path(arguments.words[1]), arguments.has("--force-rollback"), cancel, progress,
+        arguments.has("--newer-revision"));
     progress.finish();
     if (!imported) {
         if (imported.error().kind == ImportFailure::Kind::Cancelled) {
             return report_failure(arguments, {exit_code::incomplete, imported.error().message});
         }
+        // Decision 0058: a revision newer than every one recorded, not named:
+        // what it changes against the newest recorded, then why nothing was
+        // imported; with --json one document that holds both.
+        const auto& failure = imported.error();
+        if (failure.difference || !failure.unlisted.empty()) {
+            if (arguments.json) {
+                print_json({{"error", failure.message}, {"exit_code", exit_code::identity_decision},
+                    {"difference", failure.difference ? comparison_json(*failure.difference) : nlohmann::json()},
+                    {"unlisted", failure.unlisted}});
+                return exit_code::identity_decision;
+            }
+            print_difference(arguments, failure.difference, failure.unlisted);
+        }
         // Another operation recorded the revision meanwhile, or a registration
         // with saved files creates it: refused, as registration and relocation
         // refuse (decision 0030).
-        if (imported.error().kind == ImportFailure::Kind::Refused) {
-            return report_failure(arguments, {exit_code::identity_decision, imported.error().message});
+        if (failure.kind == ImportFailure::Kind::Refused) {
+            return report_failure(arguments, {exit_code::identity_decision, failure.message});
         }
         return report_failure(arguments, {exit_code::failed,
             imported.error().failure_class + ": " + imported.error().message});
     }
     if (arguments.json) {
-        print_json({{"archive_uuid", imported->archive_uuid}, {"label", imported->label},
+        nlohmann::json document{{"archive_uuid", imported->archive_uuid}, {"label", imported->label},
             {"revision", imported->revision}, {"already_present", imported->already_present},
-            {"new_archive", imported->new_archive}, {"restored", imported->restored}});
-    } else if (imported->restored) {
+            {"new_archive", imported->new_archive}, {"restored", imported->restored}};
+        // Decision 0058: a newer revision named with --newer-revision.
+        if (imported->difference || !imported->unlisted.empty()) {
+            document["difference"] = imported->difference ? comparison_json(*imported->difference) : nlohmann::json();
+            document["unlisted"] = imported->unlisted;
+        }
+        print_json(document);
+        return exit_code::passed;
+    }
+    // Decision 0058: what a newer revision named with --newer-revision changes.
+    if (imported->difference || !imported->unlisted.empty()) {
+        print_difference(arguments, imported->difference, imported->unlisted);
+    }
+    if (imported->restored) {
         // Decision 0028: the repository's manifest of a recorded revision was
         // missing, could not be read or was not the one recorded.
         std::cout << arguments.text.format(

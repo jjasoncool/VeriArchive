@@ -32,7 +32,7 @@ void print_usage(const app::Text& text)
         "  history <uuid>\n"
         "  report <run_id> --out FILE.html\n"
         "  export-sha256sums <uuid> --out FILE\n"
-        "  export <uuid> --out DIR | import <file.vam> [--force-rollback]\n");
+        "  export <uuid> --out DIR | import <file.vam> [--force-rollback] [--newer-revision]\n");
 }
 
 } // namespace
