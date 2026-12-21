@@ -46,10 +46,14 @@ at each FULL verification and compares, and keeps a dated, hash-chained record o
 disk, on which day, which files were still intact and which had changed. It finds and proves; it
 does not repair, and it makes no backups.
 
-A change made on purpose to the files on a disk is found like any other. But whoever can also
-change the repository can change the records too: this version cannot prove that the records
-themselves were not altered. So keep the repository away from the archive disks, where whoever
-can reach those disks cannot change it, and back it up (see "Backing up the repository").
+A change made on purpose to the files on a disk is found like any other. Whoever can reach only
+the archive disks cannot change an archive without its next verification saying so, as long as the
+repository and its backups are not on those disks: VeriArchive warns when an archive is registered
+on the device that holds the repository, and Settings says so for as long as it holds; a revision
+found on a disk that the repository does not record is never taken in unless named (decision 0058).
+But whoever can also change the repository can change the records too: this version cannot prove
+that the records themselves were not altered. So keep the repository away from the archive disks,
+and back it up (see "Backing up the repository").
 
 ## A real verification
 
