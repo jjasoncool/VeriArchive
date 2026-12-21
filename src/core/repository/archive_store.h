@@ -579,9 +579,6 @@ public:
     // the runs as recorded here.
     std::expected<std::vector<VerifyRunRecord>, IoError> append_runs_from(const std::filesystem::path& other,
         const std::vector<std::string>& run_ids, std::uint64_t evidence_after, const std::string& repository_uuid);
-    // Decision 0060: whether an operation is unfinished, and which (the keys
-    // of their settings).
-    std::expected<std::vector<std::string>, IoError> unfinished_operation_keys();
 
 private:
     explicit ArchiveStore(repository_detail::SqliteDatabase database);

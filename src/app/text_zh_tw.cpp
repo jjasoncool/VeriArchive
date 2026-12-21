@@ -851,7 +851,7 @@ constexpr CatalogEntry entries[] = {
         "有未完成的作業；請先完成或放棄它再備份：它保存的進度屬於這台電腦"},
     {"an unfinished registration of {}", "{} 未完成的註冊"},
     {"an unfinished relocation of {}", "{} 未完成的搬移"},
-    {"an unfinished verification (run {})", "未完成的驗證（執行 {}）"},
+    {"an unfinished verification of {} (run {})", "{} 未完成的驗證（執行 {}）"},
     {"cannot compare with the witness {}: {}", "無法與見證點 {} 比對：{}", Match::Cause},
     {"the backup in {} is of another repository", "{} 中的備份屬於另一個儲存庫"},
     {"the backup's database in {} cannot be read: {}", "無法讀取 {} 中備份的資料庫：{}", Match::Cause},

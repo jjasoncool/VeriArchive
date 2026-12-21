@@ -757,7 +757,7 @@ The backup folder holds a folder `VeriArchive backup <the first 8 characters of 
 - `config.json`: a copy of the config file in use, with your verification policy;
 - `witnesses`: one witness for every backup (below).
 
-Only the latest backup is kept. It is replaced only once the new copy is complete and checked, and only where the repository is sound (its database whole, its history chain intact) and holds everything the backup and its witnesses recorded. Where it does not, the backup is kept, and the job says what differs: it may be another repository, an older copy of this one, or its records were changed. Look first; then **Replace the backup anyway** (`repo backup --replace`) replaces it. A backup that stops leaves the one before it as it was. No backup is made while a registration, verification or relocation is unfinished: finish it, or abandon it, first.
+Only the latest backup is kept. It is replaced only once the new copy is complete and checked, and only where the repository is sound (its database whole, its history chain intact) and holds everything the backup and its witnesses recorded. Where it does not, the backup is kept, and the job says what differs: it may be another repository, an older copy of this one, or its records were changed. Look first; then **Replace the backup anyway** (`repo backup --replace`) replaces it. A backup that stops leaves the one before it as it was. No backup is made while a registration, verification or relocation is unfinished, as Unfinished operations in Jobs lists them: resume it, or abandon it, there first. A stopped verification that a later verification of its archive has superseded is no longer listed and keeps nothing off.
 
 ### Witnesses
 

@@ -4,6 +4,7 @@
 
 #include "app/app_context.h"
 #include "app/backup.h"
+#include "common/time.h"
 #include "common/utf8.h"
 #include "core/engine/repository_backup.h"
 
@@ -101,6 +102,15 @@ void verified_on(const va::RepositoryLayout& layout, const std::string& reposito
         return store->insert_evidence({archive, run_id, run.started, "{}", "MATCH", ""});
     });
     CHECK(recorded.has_value());
+}
+
+// The record of a verification that runs now (sample): never recorded, and
+// it said it worked a moment ago, so Jobs lists it as unfinished.
+std::string running_verification(const va::Uuid& archive, std::uint32_t revision)
+{
+    const auto now = va::current_timestamp();
+    return std::format(
+        R"({{"archive_uuid":"{}","revision":{},"started":"{}","updated":"{}"}})", archive, revision, now, now);
 }
 
 void sql_on(const std::filesystem::path& database, const char* sql)
@@ -259,10 +269,12 @@ void a_backup_replaces_only_what_it_should()
     };
     CHECK(back_up(false, test::not_cancelled()).has_value());
 
-    CHECK(fixture.store.set_setting("run:SAMPLE-RUN", "{}").has_value());
+    const auto archive = fixture.store.archives()->front().archive_uuid;
+    CHECK(fixture.store.set_setting("run:SAMPLE-RUN", running_verification(archive, 1)).has_value());
     const auto unfinished = back_up(false, test::not_cancelled());
     CHECK(!unfinished && unfinished.error().kind == va::BackupFailure::Kind::Unfinished &&
-          unfinished.error().details == std::vector<std::string>{"an unfinished verification (run SAMPLE-RUN)"});
+          unfinished.error().details ==
+              std::vector<std::string>{"an unfinished verification of ARCH-0001 (run SAMPLE-RUN)"});
     CHECK(fixture.store.remove_setting("run:SAMPLE-RUN").has_value());
 
     // A stopped backup leaves the one before as it was.
@@ -437,19 +449,55 @@ void two_computers_take_turns()
               .has_value());
     {
         auto store = va::ArchiveStore::open(b_layout);
-        CHECK(store->set_setting("registration:c0ffee00-0000-4000-8000-0000000000b3", "{}").has_value());
+        CHECK(store->set_setting("run:SAMPLE-B-RUN", running_verification(archive, 2)).has_value());
     }
     const auto unfinished = va::update_from_backup(b, unnamed, test::not_cancelled(), test::no_progress());
     CHECK(!unfinished && unfinished.error().kind == va::BackupFailure::Kind::Unfinished);
     {
         auto store = va::ArchiveStore::open(b_layout);
-        CHECK(store->remove_setting("registration:c0ffee00-0000-4000-8000-0000000000b3").has_value());
+        CHECK(store->remove_setting("run:SAMPLE-B-RUN").has_value());
     }
     // A backup that is not sound is never taken.
     sql_on(va::backup_of(nas_two.root, uuid) / "data" / "veriarchive.db",
         "UPDATE verify_runs SET result = 'FAILED' WHERE run_id = 'SAMPLE-A-3'");
     const auto unsound = va::update_from_backup(b, unnamed, test::not_cancelled(), test::no_progress());
     CHECK(!unsound && unsound.error().kind == va::BackupFailure::Kind::Unsound);
+}
+
+// Decision 0059, point 3, and decision 0060, point 5: only what Jobs lists
+// as unfinished keeps a backup off. A verification stopped halfway is listed
+// until it is resumed or abandoned; once a later verification of its archive
+// supersedes it, its record stays (decision 0022) but Jobs lists it no more,
+// nothing could finish it, and a backup is made.
+void only_what_jobs_lists_keeps_a_backup_off()
+{
+    test::EngineFixture fixture;
+    fixture.archive.add_file("a.txt", "a (sample data)");
+    fixture.archive.add_file("photos/b.jpg", "b (sample data)");
+    CHECK(fixture.register_root(fixture.archive.root()).has_value());
+    Place nas;
+    auto services = services_of(fixture, fixture.repository.context.repo, ticking());
+    const auto back_up = [&] {
+        return va::back_up_repository(
+            services, {nas.root, std::nullopt, false}, test::not_cancelled(), test::no_progress());
+    };
+
+    fixture.archive.node("photos/b.jpg").open_error =
+        va::IoError{va::IoErrorKind::DeviceRemoved, 0, "unplugged (sample)"};
+    const auto stopped = fixture.verify(fixture.archive.root());
+    fixture.archive.node("photos/b.jpg").open_error.reset();
+    CHECK(stopped && stopped->result == "INCOMPLETE");
+    const auto run = stopped ? stopped->run_id : std::string();
+    const auto kept_off = back_up();
+    CHECK(!kept_off && kept_off.error().kind == va::BackupFailure::Kind::Unfinished &&
+          kept_off.error().details ==
+              std::vector<std::string>{"an unfinished verification of ARCH-0001 (run " + run + ")"});
+
+    const auto later = fixture.verify(fixture.archive.root());
+    CHECK(later && later->result == "PASSED");
+    const auto record = fixture.store.setting("run:" + run);
+    CHECK(record && !record->empty());
+    CHECK(back_up().has_value());
 }
 
 // The backup folder the config file remembers: a relative one belongs to the
@@ -480,4 +528,5 @@ void repository_backup_tests()
     a_backup_replaces_only_what_it_should();
     two_computers_take_turns();
     a_remembered_backup_folder_is_taken_as_written();
+    only_what_jobs_lists_keeps_a_backup_off();
 }

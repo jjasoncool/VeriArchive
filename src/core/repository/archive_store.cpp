@@ -2310,19 +2310,4 @@ std::expected<std::vector<VerifyRunRecord>, IoError> ArchiveStore::append_runs_f
     return appended;
 }
 
-std::expected<std::vector<std::string>, IoError> ArchiveStore::unfinished_operation_keys()
-{
-    std::vector<std::string> keys;
-    for (const auto prefix : unfinished_setting_prefixes) {
-        const auto found = settings_with_prefix(std::string(prefix));
-        if (!found) {
-            return std::unexpected(found.error());
-        }
-        for (const auto& [key, value] : *found) {
-            keys.push_back(key);
-        }
-    }
-    return keys;
-}
-
 } // namespace va

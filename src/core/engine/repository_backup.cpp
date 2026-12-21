@@ -4,6 +4,7 @@
 #include "common/time.h"
 #include "common/utf8.h"
 #include "common/whole_path.h"
+#include "core/engine/archive_status.h"
 #include "core/engine/attached.h"
 #include "core/engine/candidates.h"
 #include "core/engine/recorded_manifest.h"
@@ -101,21 +102,60 @@ std::string label_of(ArchiveStore& store, const Uuid& archive_uuid)
     return archive_uuid.substr(0, 8);
 }
 
-// The unfinished operations, as people name them.
-std::vector<std::string> unfinished_named(ArchiveStore& store, const std::vector<std::string>& keys)
+// The operations that Jobs lists as unfinished (read_unfinished_operations),
+// as people name them: every registration's plan and relocation's record,
+// and every verification that can still be resumed. A verification that a
+// later one of its archive superseded, or that can never be resumed (its
+// archive has another revision now, or is retired with its manifest lost),
+// keeps its record (decision 0022) but is not listed: nothing can finish or
+// abandon it, so it never keeps a backup or an update off.
+std::expected<std::vector<std::string>, IoError> unfinished_operations(ArchiveStore& store, BackupServices& services)
 {
     std::vector<std::string> named;
-    for (const auto& key : keys) {
-        const auto colon = key.find(':');
-        const auto kind = key.substr(0, colon);
-        const auto what = colon == std::string::npos ? std::string() : key.substr(colon + 1);
-        if (kind == "registration") {
-            named.push_back("an unfinished registration of " + label_of(store, what));
-        } else if (kind == "relocation") {
-            named.push_back("an unfinished relocation of " + label_of(store, what));
-        } else {
-            named.push_back("an unfinished verification (run " + what + ")");
+    const auto registrations = store.pending_registrations();
+    if (!registrations) {
+        return std::unexpected(registrations.error());
+    }
+    for (const auto& registration : *registrations) {
+        named.push_back("an unfinished registration of " + label_of(store, registration.archive_uuid));
+    }
+    const auto verifications =
+        store.unfinished_verifications(std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
+    if (!verifications) {
+        return std::unexpected(verifications.error());
+    }
+    std::map<Uuid, bool> manifest_lost;
+    for (const auto& verification : *verifications) {
+        if (verification.archive_retired) {
+            auto lost = manifest_lost.find(verification.archive_uuid);
+            if (lost == manifest_lost.end()) {
+                const auto archive = store.find_archive(verification.archive_uuid);
+                if (!archive) {
+                    return std::unexpected(archive.error());
+                }
+                bool judged_lost = false;
+                if (*archive) {
+                    const auto judged = retired_with_manifest_lost(store, services.files, services.layout, **archive);
+                    if (!judged) {
+                        return std::unexpected(judged.error());
+                    }
+                    judged_lost = *judged;
+                }
+                lost = manifest_lost.emplace(verification.archive_uuid, judged_lost).first;
+            }
+            if (lost->second) {
+                continue;
+            }
         }
+        named.push_back("an unfinished verification of " + label_of(store, verification.archive_uuid) + " (run " +
+                        verification.run_id + ")");
+    }
+    const auto relocations = store.unfinished_relocations();
+    if (!relocations) {
+        return std::unexpected(relocations.error());
+    }
+    for (const auto& relocation : *relocations) {
+        named.push_back("an unfinished relocation of " + label_of(store, relocation.archive_uuid));
     }
     return named;
 }
@@ -595,7 +635,7 @@ std::expected<BackupOutcome, BackupFailure> back_up_repository(
     if (const auto refused = backup_folder_refused(services, *store, request.folder)) {
         return fail(BackupFailure::Kind::Refused, *refused);
     }
-    const auto unfinished = store->unfinished_operation_keys();
+    const auto unfinished = unfinished_operations(*store, services);
     if (!unfinished) {
         return failed("cannot read the unfinished operations: " + unfinished.error().message);
     }
@@ -603,7 +643,7 @@ std::expected<BackupOutcome, BackupFailure> back_up_repository(
         return fail(BackupFailure::Kind::Unfinished,
             "an operation is unfinished; finish it, or abandon it, before backing up: its saved progress belongs to "
             "this computer",
-            unfinished_named(*store, *unfinished));
+            *unfinished);
     }
     if (auto sound = repository_sound(*store, services.repository_uuid, services.layout.root); !sound) {
         return std::unexpected(sound.error());
@@ -997,7 +1037,7 @@ std::expected<UpdateOutcome, BackupFailure> update_from_backup(
         if (!store) {
             return failed("cannot open the repository's database: " + store.error().message);
         }
-        const auto unfinished = store->unfinished_operation_keys();
+        const auto unfinished = unfinished_operations(*store, services);
         if (!unfinished) {
             return failed("cannot read the unfinished operations: " + unfinished.error().message);
         }
@@ -1005,7 +1045,7 @@ std::expected<UpdateOutcome, BackupFailure> update_from_backup(
             return fail(BackupFailure::Kind::Unfinished,
                 "an operation is unfinished; finish it, or abandon it, before updating from the backup: its saved "
                 "progress belongs to this computer",
-                unfinished_named(*store, *unfinished));
+                *unfinished);
         }
         auto standing = backup_standing(services, *store, request.folder);
         if (!standing) {
