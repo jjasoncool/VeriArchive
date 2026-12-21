@@ -10,8 +10,8 @@ Third-party components retain their respective licenses.
 
 **VeriArchive is a verification tool for archive disks.** It records integrity evidence when a
 disk is registered, and later proves whether the archived files were modified, corrupted, deleted,
-or added to. It detects; it never repairs, restores, or creates backups. Windows and Linux, one
-codebase.
+or added to. It detects; it never repairs, restores, or backs up an archive (it backs up only its
+own records). Windows and Linux, one codebase.
 
 - **Register** a folder or volume: every file is read once and its BLAKE3 and SHA-256 are stored
   in a manifest (`.vam`), the baseline.
@@ -44,7 +44,7 @@ to repair from a copy.
 VeriArchive records each file's fingerprints when a disk is registered, reads the whole disk again
 at each FULL verification and compares, and keeps a dated, hash-chained record of every run: which
 disk, on which day, which files were still intact and which had changed. It finds and proves; it
-does not repair, and it makes no backups.
+does not repair, and it makes no backups of your archives: it backs up only its own records.
 
 A change made on purpose to the files on a disk is found like any other. Whoever can reach only
 the archive disks cannot change an archive without its next verification saying so, as long as the
@@ -176,7 +176,9 @@ veriarchive-cli verify --full <archive_uuid>    # find the archive on attached d
 veriarchive-cli archive list                    # last FULL verify, last verify, OVERDUE
 veriarchive-cli archive compare <uuid_a> <uuid_b>   # does copy B hold what archive A holds?
 veriarchive-cli history <uuid>
-veriarchive-cli repo verify-history             # check the history hash chain
+veriarchive-cli repo verify-history             # check the history hash chain, and the witnesses
+veriarchive-cli repo backup --to \\nas\backup     # back up the repository (later: repo backup)
+veriarchive-cli repo update                     # take what another computer backed up
 veriarchive-cli report <run_id> --out run.html  # the verification report of one run, as HTML
 veriarchive-cli export-sha256sums <uuid> --out sums.txt   # sha256sum -c, run in the archive's root
 ```
@@ -184,7 +186,7 @@ veriarchive-cli export-sha256sums <uuid> --out sums.txt   # sha256sum -c, run in
 More: `register --new-revision | --force-new-archive | --copy-of UUID | --write-media-copy |
 --resume`, `verify --full ... --resume RUN_ID`,
 `archive show | retire | relocate [--resume] | abandon-registration | abandon-relocation`, `export`, `import`,
-`repo rebuild-index`.
+`repo rebuild-index`, `repo backup [--replace] [--copy-witnesses]`, `repo update [--newer-revision] [--take-backup]`.
 Every command accepts `--json`. Exit codes: 0 passed, 2 passed with warnings, 3 failed, 4
 incomplete, 10 usage, 11 repository, 12 needs an operator decision.
 
@@ -204,24 +206,54 @@ loses the verification history (see "Backing up the repository").
 ## Backing up the repository
 
 The repository holds the only copy of the verification history: losing it loses every record of
-what was verified and when, and the manifests can then be recovered only from media copies, where
-registration wrote them. Back it up after verifications, to another physical disk or a network
-folder (NAS):
+what was verified and when. VeriArchive backs it up itself (decision 0059): in Settings, choose a
+backup folder and press **Back up now**, or run `veriarchive-cli repo backup --to FOLDER` (the folder
+is remembered; afterwards `repo backup` is enough). The window runs the backup as a job and stays
+open.
 
-1. Close the VeriArchive window (stop its jobs or wait for them) and make sure that no
-   `veriarchive-cli` command runs: a copy made while the database is being written may not be
-   consistent.
-2. Copy the whole repository folder, the RepositoryRoot that Settings and `repo info` show (in a
-   portable install, `bin/data` beside the program), with everything in it: `veriarchive.db`
-   (and `veriarchive.db-wal`, where there is one), `manifests`, `repository.json` and the other
-   folders.
-3. Never put the copy on a disk that holds a registered archive: if that disk fails, the archive
-   and the evidence of it are lost together, and whoever can reach that disk could change the copy
-   as well.
+- **Where.** A folder on another physical disk than the repository, or a network folder (NAS). A
+  folder on the repository's own disk, or on a disk that holds a registered archive (retired ones
+  included), is refused: one failure would take both, and whoever holds an archive disk must not
+  hold its records too.
+- **What.** `VeriArchive backup <id>` in that folder holds `data` (a complete copy of the
+  repository), `config.json` (the config file) and `witnesses`. Only the latest backup is kept, and
+  it is replaced only when the repository is sound and holds everything the backup holds. No backup
+  is made while a registration, verification or relocation is unfinished.
+- **Witnesses.** Every backup leaves a small witness file that is never removed: what the
+  repository held then (its verifications, their hashes, every manifest). As the window starts, and
+  with `repo verify-history`, VeriArchive checks that the repository still holds every witness, and
+  names an older copy, a repository restored from an older backup, another repository, or a record
+  that was changed.
+- **Reminder.** Settings shows the last backup; Archives reminds you while something recorded is in
+  no backup and the last backup is 30 days old or more, or there is none.
 
-To restore, copy the folder back to the RepositoryRoot, or put it elsewhere and point the config
-file's `repository` at it. Runs recorded after the backup are not in it: verify those archives
-again. Never use two copies of one repository at once: their histories would part.
+To restore, close the window, put the repository folder aside, and copy the backup's `data` folder
+into the program's `bin` as `data` (with the backup's `config.json` beside it, where you changed the
+policy). The program opens it as it starts (decision 0057) and checks the witnesses.
+
+### Two computers
+
+Two computers can take turns with one repository through one backup folder, such as a share on a
+NAS (decision 0060). Set up the second computer from a backup: copy the backup's `data` into the
+second program's `bin`, and choose the same backup folder there. Then, on each computer, update
+from the backup before you work (Settings: **Update from backup**, or `repo update`) and back up
+when you are done.
+
+- An update only adds what the other computer recorded; nothing that this computer holds is
+  changed or removed. The repository it replaces is kept beside it (`data.before-update-<time>`);
+  only the latest such copy is kept.
+- A new revision (a new baseline) comes in only where you take it explicitly
+  (`repo update --newer-revision`; in the window, **Update and take the new revisions**), after its
+  differences are listed.
+- Verifications made on this computer before it was updated are joined after the backup's: their
+  verification reports should be saved again, as the update says.
+- Where both computers registered, relocated or retired something, nothing is merged: take the
+  backup (`repo update --take-backup`; this computer's repository is put aside), or replace the
+  backup with this computer's (`repo backup --replace`).
+- While the backup is newer, the window asks before it registers, verifies or relocates.
+
+Only you should be able to write the backup folder: whoever can write it can add verifications that
+were never made.
 
 ## Graphical interface
 

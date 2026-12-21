@@ -8,7 +8,7 @@ VeriArchive 採用 GNU 通用公共授權條款第 3 版（僅限此版本，`GP
 完整條款請見 [LICENSE](LICENSE)。第三方元件仍依各自的授權條款提供。
 
 **VeriArchive 是封存硬碟的驗證工具**。它在註冊時為封存用的磁碟留下完整性證據，日後可以證明封存的檔案有沒有
-被修改、損毀、刪除或多出檔案。它只負責偵測：不會修復、不會還原，也不會建立備份。Windows 與 Linux 共用同一套
+被修改、損毀、刪除或多出檔案。它只負責偵測：不會修復、不會還原，也不會備份封存（它只備份自己的紀錄）。Windows 與 Linux 共用同一套
 程式碼。
 
 - **註冊**資料夾或磁碟區：每個檔案讀一次，把它的 BLAKE3 與 SHA-256 存進清單檔（`.vam`），作為基準。
@@ -33,7 +33,7 @@ VeriArchive 是驗證工具，不是備份或同步工具。它只回答一個�
 
 VeriArchive 在註冊時記下每個檔案的指紋，之後每次完整驗證都把整顆硬碟重新讀一遍來比對，並為每一次驗證留下
 有日期、以雜湊鏈串起的紀錄：哪一天、哪顆硬碟、哪些檔案仍然完好、哪些變了。它負責發現並留下證明，不會修復，
-也不會幫您備份。
+也不會備份您的封存：它只備份自己的紀錄。
 
 硬碟上的檔案如果被人刻意改動，驗證一樣會發現。只要儲存庫和它的備份都不在封存硬碟上，只拿得到那些硬碟的人，
 就無法改動封存而不被下一次驗證發現：在儲存庫所在的裝置上註冊封存時，VeriArchive 會提醒，設定頁也會一直顯示；
@@ -152,7 +152,9 @@ veriarchive-cli verify --full <archive_uuid>    # 在已連接的磁碟上找到
 veriarchive-cli archive list                    # 上次完整驗證、上次驗證、逾期
 veriarchive-cli archive compare <uuid_a> <uuid_b>   # 副本 B 是否保有封存 A 的內容？
 veriarchive-cli history <uuid>
-veriarchive-cli repo verify-history             # 檢查歷程雜湊鏈
+veriarchive-cli repo verify-history             # 檢查歷程雜湊鏈和見證點
+veriarchive-cli repo backup --to \\nas\backup     # 備份儲存庫（之後只要 repo backup）
+veriarchive-cli repo update                     # 取用另一台電腦的備份
 veriarchive-cli report <run_id> --out run.html  # 一次執行的驗證報告（HTML）
 veriarchive-cli export-sha256sums <uuid> --out sums.txt   # 供 sha256sum -c 使用，在封存的根目錄執行
 ```
@@ -160,7 +162,7 @@ veriarchive-cli export-sha256sums <uuid> --out sums.txt   # 供 sha256sum -c 使
 其他：`register --new-revision | --force-new-archive | --copy-of UUID | --write-media-copy |
 --resume`、`verify --full ... --resume RUN_ID`、
 `archive show | retire | relocate [--resume] | abandon-registration | abandon-relocation`、`export`、`import`、
-`repo rebuild-index`。
+`repo rebuild-index`、`repo backup [--replace] [--copy-witnesses]`、`repo update [--newer-revision] [--take-backup]`。
 每個命令都接受 `--json`。結束代碼：0 通過、2 通過但有警告、3 失敗、4 未完成、10 用法錯誤、11 儲存庫問題、
 12 需要操作者決定。
 
@@ -176,19 +178,40 @@ veriarchive-cli export-sha256sums <uuid> --out sums.txt   # 供 sha256sum -c 使
 
 ## 備份儲存庫
 
-驗證歷程只存在儲存庫裡：遺失儲存庫，就會失去「什麼時候驗證過什麼」的所有紀錄，清單檔也只能從媒體副本救回
-（註冊時有寫入媒體副本才有）。請在驗證之後，把它備份到另一顆實體硬碟或網路資料夾（NAS）：
+驗證歷程只存在儲存庫裡：遺失儲存庫，就會失去「什麼時候驗證過什麼」的所有紀錄。VeriArchive 會自己備份它
+（決策 0059）：在「設定」頁選擇備份資料夾，再按「**立即備份**」，或執行 `veriarchive-cli repo backup --to 資料夾`
+（資料夾會被記住，之後只要 `repo backup`）。視窗會以工作的方式執行備份，不必關閉。
 
-1. 關閉 VeriArchive 視窗（先停止它的工作，或等它們結束），並確定沒有 `veriarchive-cli` 命令在執行：資料庫
-   寫入到一半時複製，副本可能不一致。
-2. 複製整個儲存庫資料夾，也就是「設定」頁和 `repo info` 顯示的儲存庫根目錄（可攜式安裝是程式旁的
-   `bin/data`），包括裡面所有東西：`veriarchive.db`（以及 `veriarchive.db-wal`，如果有的話）、`manifests`、
-   `repository.json` 和其他資料夾。
-3. 絕不要把副本放在存放已註冊封存的硬碟上：那顆硬碟一壞，封存和證明它的紀錄會一起不見；拿得到那顆硬碟的人，
-   也能一起改動副本。
+- **放在哪裡**：和儲存庫不同的實體硬碟上的資料夾，或網路資料夾（NAS）。放在儲存庫所在的硬碟，或存放已註冊
+  封存（包括已停用的）的硬碟上，會被拒絕：一次故障會讓兩份一起不見，而拿著封存硬碟的人也不該同時拿到它的紀錄。
+- **備份什麼**：那個資料夾裡的 `VeriArchive backup <編號>` 有 `data`（完整的儲存庫副本）、`config.json`
+  （設定檔）和 `witnesses`。只保留最新一份備份；只有在儲存庫完好、而且包含備份裡的全部內容時，才會取代它。
+  有未完成的註冊、驗證或搬移時，不會備份。
+- **見證點**：每次備份都會留下一個永遠不刪的小檔案，記下當時儲存庫的內容（驗證紀錄、它們的雜湊、每一份清單檔）。
+  視窗啟動時，以及執行 `repo verify-history` 時，VeriArchive 會檢查儲存庫是否仍符合每一個見證點，並指出較舊的
+  副本、從較舊備份還原的儲存庫、另一個儲存庫，或被改過的紀錄。
+- **提醒**：「設定」頁會顯示上次備份；有紀錄還不在任何備份裡、而且上次備份已超過 30 天（或從未備份）時，
+  「封存」頁會提醒您。
 
-要還原時，把資料夾複製回儲存庫根目錄，或放在別處，再讓設定檔的 `repository` 指向它。備份之後記錄的驗證不在
-備份裡：請再驗證一次那些封存。同一個儲存庫的兩份副本絕不要同時使用，否則兩邊的歷程會分岔。
+要還原時，關閉視窗，把儲存庫資料夾移到一旁，再把備份裡的 `data` 資料夾複製到程式的 `bin` 裡、命名為 `data`
+（改過驗證政策的話，把備份的 `config.json` 也放在旁邊）。程式啟動時會直接開啟它（決策 0057），並檢查見證點。
+
+### 兩台電腦
+
+兩台電腦可以透過同一個備份資料夾（例如 NAS 上的共用資料夾）輪流使用同一個儲存庫（決策 0060）。第二台電腦從
+備份建立：把備份的 `data` 複製到第二台程式的 `bin` 裡，並在那裡選擇同一個備份資料夾。之後在每台電腦上，
+工作前先從備份更新（「設定」頁的「**從備份更新**」，或 `repo update`），做完再備份。
+
+- 更新只會加入另一台電腦記錄的內容；這台電腦已有的紀錄不會被改動或刪除。被取代的儲存庫會保留在旁邊
+  （`data.before-update-<時間>`），只保留最近一份。
+- 新的版次（新的基準）只有在您明確取用時才會加入（`repo update --newer-revision`；視窗中是
+  「**更新並取用新版次**」），而且會先列出它的差異。
+- 這台電腦在更新之前做的驗證，會接在備份的紀錄後面：請照更新時的說明，重新儲存它們的驗證報告。
+- 兩台電腦都做了註冊、搬移或停用時，不會合併：請取用備份（`repo update --take-backup`，這台電腦的儲存庫會
+  放到一旁），或用這台電腦的儲存庫取代備份（`repo backup --replace`）。
+- 備份比較新時，視窗在註冊、驗證或搬移之前會先問您。
+
+備份資料夾應該只有您能寫入：能寫入的人，就能加入從未做過的驗證紀錄。
 
 ## 圖形介面
 

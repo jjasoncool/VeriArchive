@@ -151,7 +151,23 @@ _Avoid_: diff, verification
 
 **Export**:
 Writing the manifest of an archive's latest revision, with its identity file, into a folder outside the repository, from which an import takes it into this repository or another. It copies a baseline, never the archive's files. In the interface: 匯出.
-_Avoid_: backup (VeriArchive makes none), save, report (a report says what a run found)
+_Avoid_: backup (VeriArchive makes no backup of an archive; a repository backup copies the whole repository), save, report (a report says what a run found)
+
+**Repository backup**:
+A copy of the whole repository that VeriArchive makes into the backup folder, never onto an archive's device or the device that holds the repository; only the latest is kept, with a witness of every backup (decision 0059). Never a copy of an archive's files. In the interface: 儲存庫備份 (備份).
+_Avoid_: export (an export copies one baseline), snapshot, sync
+
+**Backup folder**:
+The folder that the config file names for repository backups, on another device than the repository or on a network share; where two computers that take turns with one repository meet (decision 0060). In the interface: 備份資料夾.
+_Avoid_: backup location, NAS (a backup folder may be on any other device)
+
+**Witness**:
+A small file that a repository backup leaves in the backup folder and VeriArchive never removes: what the repository recorded at that backup (its verifications, their items, its revisions), checked against the repository to tell an older or another copy of it (decision 0059). It holds no secret and is not signed. In the interface: 見證點.
+_Avoid_: fingerprint (a file's hashes, and §B14's whole-disk hash), checkpoint (a resume's saved progress, and R-76's signed history checkpoints), anchor
+
+**Update from backup**:
+Taking into the repository what its backup in the backup folder recorded since they were last the same, forward only: nothing the repository holds is changed, a new revision comes in only where named, and verifications made here since are joined after the backup's (decision 0060). In the interface: 從備份更新.
+_Avoid_: restore (a restore puts a backup in place by hand), sync, merge (two histories are never merged)
 
 **Verification report**:
 A file that says what one verification run found, as its result page says it, with the archive's runs and the state of the history chain when it was made. Only a run that reached a result has one. It says what the repository recorded when it was made and is not signed: the repository stays the record. In the interface: 驗證報告.

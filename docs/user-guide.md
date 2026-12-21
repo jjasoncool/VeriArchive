@@ -1,6 +1,6 @@
 # VeriArchive user guide
 
-VeriArchive records file integrity information for archives so you can later check for modified, corrupted, deleted or added files. It only **detects** changes; it does not repair files, restore them or create backups.
+VeriArchive records file integrity information for archives so you can later check for modified, corrupted, deleted or added files. It only **detects** changes; it does not repair files or restore them, and it makes no backups of your archives: it backs up only its own repository (see "Backing up the repository").
 
 The whole workflow is two steps:
 
@@ -63,7 +63,7 @@ To check the running version, look for "Program version" under About at the bott
 
 On first use, the repository (`data`) and the config file that remembers it (`config.json`) are created in the program's folder (`bin` in the zip), and the config file records the repository relative to that folder: `"repository": "data"`. Program, configuration and repository are therefore one folder. You can move or copy the whole unzipped folder, to another drive, to another computer, or onto a USB disk that gets another drive letter, and it keeps using its own repository. Backing up that folder also backs up the repository.
 
-> **Back up the whole program folder regularly, especially `bin\data`.** Losing the repository loses the verification history with it.
+> **Back up the repository regularly** (see "Backing up the repository"). Losing it loses the verification history with it.
 
 - Copying the folder copies the repository; from then on each copy records its own verification history. Keep one of them as the folder you work with.
 - A repository outside the program folder (`VeriArchive` in your home folder, or a place chosen with `--repository`) is remembered by its full path and does not move with the folder.
@@ -130,6 +130,10 @@ The first time you open the program, it shows the Settings page with "No reposit
 | | repository_uuid | this repository's identifier |
 | | Config file | the config file in use |
 | | Copy of the database from before an upgrade | shown only when the repository's database was upgraded and the copy kept before the upgrade is still there: where the copy is and what it is for, namely that an earlier version of VeriArchive can open only this copy, and that you can delete it once you no longer need that version (see the upgrade described above). Once the copy is deleted, it is no longer shown |
+| Backup | Backup folder | where the repository is backed up, with **Choose...** (see "Backing up the repository") |
+| | Last backup | when the repository was last backed up, and how many verifications since |
+| | where it stands | against its backup: up to date, newer, older, or both changed; and every witness the repository does not hold |
+| | Update from backup, Back up now | take what another computer backed up; back up now |
 | Interface | Language / 語言 | see "Interface language" |
 | Verification policy | Overdue after | after how many days without a FULL verify, or without any verification, an archive is marked OVERDUE |
 | | Strict metadata | when on, a different modification time or attributes also fail a verification |
@@ -139,7 +143,7 @@ The first time you open the program, it shows the Settings page with "No reposit
 
 A warning, such as that the program runs elevated, shows in the Repository group. So does a warning that archives are on the physical device that holds the repository, for as long as they are (Settings tells it from the latest read of the attached devices, which Archives and Devices make; `veriarchive-cli repo info` says it too). The reminder under that group is important:
 
-> **Back up RepositoryRoot.** Losing it loses all verification history; manifests can be recovered only from media copies, if they were written.
+> **Back up the repository** with the Backup group (see "Backing up the repository"). Losing it loses all verification history.
 
 CLI: `veriarchive-cli repo init`
 
@@ -602,7 +606,7 @@ The history is a hash chain. Checking it detects a recorded run that was changed
 
 ![Cross-check](images/en/06-compare.png)
 
-Say you copied volume H to volume J with your own tools (VeriArchive never makes backups) and want proof that J holds exactly what H holds. Verifying J alone does not show that: it compares J with J's own baseline. Instead, register each volume as an archive of its own and **cross-check** the two archives (on the command line, compare them: `archive compare`). The cross-check takes every entry (file, folder, link) of both manifests and confirms that it is in both, with the same type and the same content (BLAKE3 and SHA-256). It reads no media, only the manifests in the repository, so it takes seconds. Modification times and attributes are not cross-checked, because copy tools do not always keep them.
+Say you copied volume H to volume J with your own tools (VeriArchive never makes backups of archives) and want proof that J holds exactly what H holds. Verifying J alone does not show that: it compares J with J's own baseline. Instead, register each volume as an archive of its own and **cross-check** the two archives (on the command line, compare them: `archive compare`). The cross-check takes every entry (file, folder, link) of both manifests and confirms that it is in both, with the same type and the same content (BLAKE3 and SHA-256). It reads no media, only the manifests in the repository, so it takes seconds. Modification times and attributes are not cross-checked, because copy tools do not always keep them.
 
 ### 1. Register both volumes
 
@@ -723,6 +727,81 @@ veriarchive-cli archive relocate <uuid> <root> --resume    # continue a stopped 
 veriarchive-cli archive abandon-relocation <uuid> --confirm
 veriarchive-cli archive retire <uuid>                      # --confirm where its manifest is lost
 ```
+
+## Backing up the repository
+
+The repository holds the only copy of the verification history: losing it loses every record of what was verified and when. VeriArchive backs it up itself (decision 0059). In Settings, the **Backup** group shows the backup folder with **Choose...**, when the repository was last backed up, and where it stands against its backup; **Back up now** makes a backup, as a job that Stop can stop, and the window stays open. On the command line:
+
+```text
+veriarchive-cli repo backup --to \\nas\backup   # the first backup names the folder, which is remembered
+veriarchive-cli repo backup                      # later backups
+veriarchive-cli repo info                        # the backup folder and the last backup
+veriarchive-cli repo verify-history              # the history chain, and the witnesses
+```
+
+### Where the backup may go
+
+Choose a folder on another physical disk than the repository, or a network folder (NAS). VeriArchive refuses, before it writes anything:
+
+- a folder on the disk that holds the repository: one failure would take both;
+- a folder on a disk that holds the root of a registered archive, retired ones included: a backup never goes onto an archive's disk, where it would fail with the archive, and where whoever holds that disk would hold its records too;
+- a folder inside the repository.
+
+A network folder is allowed: neither the repository nor an archive can be on one.
+
+### What a backup holds
+
+The backup folder holds a folder `VeriArchive backup <the first 8 characters of the repository's UUID>` with:
+
+- `data`: a complete copy of the repository (its database, every manifest, `repository.json`), copied while the program runs; its database is checked whole, and each manifest has the bytes recorded for it;
+- `config.json`: a copy of the config file in use, with your verification policy;
+- `witnesses`: one witness for every backup (below).
+
+Only the latest backup is kept. It is replaced only once the new copy is complete and checked, and only where the repository is sound (its database whole, its history chain intact) and holds everything the backup and its witnesses recorded. Where it does not, the backup is kept, and the job says what differs: it may be another repository, an older copy of this one, or its records were changed. Look first; then **Replace the backup anyway** (`repo backup --replace`) replaces it. A backup that stops leaves the one before it as it was. No backup is made while a registration, verification or relocation is unfinished: finish it, or abandon it, first.
+
+### Witnesses
+
+Every backup leaves a witness in `witnesses`, named for when the backup was made, which VeriArchive never removes: what the repository held at that backup. As the window starts (off the window's thread, where the backup folder can be reached), when History checks the history chain, and with `repo verify-history`, VeriArchive checks that the repository still holds every witness. It names what differs: another repository; fewer verifications than the witness recorded (an older copy, a repository restored from an older backup, or history lost); a verification, or the items of one, changed; a revision missing or changed.
+
+A witness is one line of JSON, its keys in alphabetical order: `format` (`"veriarchive-witness"`), `version` (1), `repository_uuid`, `created` (UTC), `app_version`, `runs` (the number of verifications recorded), `last_row_hash` (the hash of the last of them in the history chain), `items_blake3` (BLAKE3 over the item rows of those verifications), `evidence` (the number of media evidence records), `manifests` (every revision: `archive_uuid`, `revision`, `header_blake3`, `body_blake3`, which `b3sum` of a manifest's first line, and of the rest, gives) and `records_blake3` (BLAKE3 over every record). It holds no secret.
+
+When you choose another backup folder, the new one holds no witnesses yet: Settings says how many the folder before holds and offers to copy them (**Copy the witnesses**; on the command line `repo backup --to NEW --copy-witnesses`). Witnesses are copied, never moved.
+
+### Reminder
+
+Settings shows "Last backup: <date>; N verifications since", or "Never backed up". Archives shows a reminder while something recorded is in no backup and the last backup is 30 days old or more, or there is none, with **Back up now**. Nothing is backed up by itself: the backup folder is often an external disk or a NAS that is not always attached.
+
+### Restoring
+
+Close the window. Put the repository folder aside (rename `bin\data`), and copy the backup's `data` folder into the program's `bin` as `data`; where you changed the verification policy, copy the backup's `config.json` into `bin` too. The program opens the repository as it starts (decision 0057, see "After updating VeriArchive"), and checks the witnesses. Verifications recorded after the backup are not in it: verify those archives again.
+
+### Two computers
+
+Two computers can take turns with one repository through one backup folder, such as a share on a NAS (decision 0060).
+
+1. On the first computer, choose the backup folder and back up.
+2. Set up the second computer from that backup: unzip VeriArchive, copy the backup's `data` folder into its `bin`, start it, and choose the same backup folder in Settings.
+3. Then, on each computer: update from the backup before you work (**Update from backup** in Settings or in Archives' banner; `veriarchive-cli repo update`), and back up when you are done.
+
+Settings says where this computer's repository stands against the backup:
+
+| What Settings says | Meaning | What to do |
+|---|---|---|
+| This repository holds exactly what the backup holds | nothing to take, nothing to back up | work |
+| The backup is newer than this repository | the other computer recorded more, and this one nothing since | update from the backup |
+| This repository has recorded more since the backup | this computer recorded more | back up |
+| The backup is newer, and this repository recorded N verifications since | this computer verified before it was updated | update: its verifications are joined after the backup's |
+| Both this repository and the backup recorded something since they were last the same | both computers registered, relocated or retired something, or one did while the other verified | choose: take the backup, or replace it with this repository |
+
+An update only adds what the other computer recorded: nothing that this computer holds is changed or removed. Before it updates, it lists what comes in: each verification (its archive, computer, time and result), archives added or retired, and each new revision with what it changes against the revision this computer has. **A new revision is a new baseline**: one written into the backup folder to hide a change would make a changed disk pass, so it comes in only where you take it explicitly (**Update and take the new revisions**; `repo update --newer-revision`). The repository that an update replaces is kept beside it, as `data.before-update-<time>`; only the latest such copy is kept. The SMART reads made on this computer since the backup are replaced by the backup's.
+
+Where this computer only verified before it was updated, the update takes the backup and records this computer's verifications after it, linking the history chain anew, as `git rebase` moves commits that were never pushed. Their verification reports, where you saved any, name their earlier hash in the chain: the update lists those runs, to save their reports again.
+
+Where both computers changed more than verifications, nothing is merged: two histories are never merged, as that would rewrite the history chain. **Take the backup** (`repo update --take-backup`) puts this computer's repository aside and takes the backup; or keep this computer's and replace the backup with it (`repo backup --replace`), which leaves the other computer to choose in turn.
+
+While the backup is newer, the window asks before it registers, verifies or relocates: **Update from backup**, **Continue anyway** (which makes the two differ), or **Cancel**. The command line does not read the backup folder on every command: run `repo update` before you work. An update, as a backup, waits until no operation is unfinished.
+
+Only you should be able to write the backup folder: whoever can write it can add verifications that were never made, though a new revision comes in only where you take it.
 
 ## Export and import
 
