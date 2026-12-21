@@ -14,7 +14,7 @@ namespace {
 
 const std::set<std::string> value_options{
     "--config", "--repository", "--lang", "--label", "--io", "--resume", "--out", "--copy-of", "--seed",
-    "--lost-manifest",
+    "--lost-manifest", "--to",
 };
 
 } // namespace
@@ -119,6 +119,11 @@ void print_warning(const app::Text& text, const std::string& message)
     std::cerr << text.format("warning: {}", text(message)) << '\n';
 }
 
+void print_note(const app::Text& text, const std::string& message)
+{
+    std::cerr << text.format("note: {}", text(message)) << '\n';
+}
+
 int report_failure(const Arguments& arguments, const Failure& failure)
 {
     if (arguments.json) {
@@ -210,6 +215,9 @@ void CliProgress::on_progress(const Progress& progress)
                                               progress.items_total));
     } else if (unit_ == ProgressUnit::manifests) {
         write(text_.format("reading manifests: {}/{}", progress.items_done, progress.items_total));
+    } else if (unit_ == ProgressUnit::copied_manifests) {
+        // Decisions 0059 and 0060: a backup, or an update from it.
+        write(text_.format("copying manifests: {}/{}", progress.items_done, progress.items_total));
     } else if (unit_ == ProgressUnit::manifest && progress.items_total > 0) {
         write(progress.items_total == 1
                   ? text_.format("reading the manifest: {}/{} entry", progress.items_done, progress.items_total)

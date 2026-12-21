@@ -925,6 +925,19 @@ run_cli("0" --lang en repo verify-history)
 if(NOT last_output MATCHES "\nChecking the chain detects a recorded run that was changed or removed, but not the removal of the newest runs, nor runs changed with the chain computed again; history signatures, which would detect those, are not part of this version[.]\n")
     message(FATAL_ERROR "verify-history does not say what the chain cannot tell:\n${last_output}")
 endif()
+# Decisions 0059 and 0060: before a backup folder is set, a backup asks for
+# one and an update has nowhere to look (exit 10); where the backup folder may
+# go depends on the devices of the computer that runs this test, which the
+# unit tests give as sample devices.
+run_cli("10" --lang en repo backup)
+if(NOT last_errors MATCHES "no backup folder is set: name one with `repo backup --to FOLDER`")
+    message(FATAL_ERROR "repo backup without a backup folder:\n${last_errors}")
+endif()
+run_cli("10" repo update)
+if(NOT last_errors MATCHES "尚未設定備份資料夾")
+    message(FATAL_ERROR "repo update without a backup folder, in Chinese:\n${last_errors}")
+endif()
+run_cli("10" --lang en repo backup --copy-witnesses)
 run_cli("0" archive list)
 # People see local time with its offset from UTC; --json keeps UTC.
 if(NOT last_output MATCHES "[0-9]+-[0-9]+-[0-9]+ [0-9]+:[0-9]+:[0-9]+（UTC")
@@ -2203,7 +2216,7 @@ if(SQLITE3)
     set(copy_purpose " \\(an earlier version of VeriArchive can open only this copy; you can delete it once you no longer need that version\\)")
     set(copy_purpose_chinese "（較早版本的 VeriArchive 只能開啟這份副本；不再需要那個版本時，就可以刪除它）")
     set(copy_line "Copy of the database from before an upgrade: [^\n]*veriarchive-schema-1-before-upgrade-")
-    if(NOT last_output MATCHES "\n${copy_line}(${before_open}|${after_open})\\.db${copy_purpose}\nBack up RepositoryRoot")
+    if(NOT last_output MATCHES "\n${copy_line}(${before_open}|${after_open})\\.db${copy_purpose}\nNever backed up[.]\nBack up the repository: ")
         message(FATAL_ERROR "repo info in the open that upgraded the repository:\n${last_output}")
     endif()
     # Said once: the next open has nothing to upgrade. `repo info` still

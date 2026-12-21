@@ -67,6 +67,7 @@ void archive_status_tests();
 void sha256sums_tests();
 void rebuild_index_tests();
 void transfer_tests();
+void repository_backup_tests();
 void relocate_tests();
 void read_speed_tests();
 void text_tests();

@@ -39,6 +39,13 @@ std::expected<std::optional<Config>, IoError> read_config(const std::filesystem:
         config.allow_network_repository = document.value("allow_network_repository", false);
         config.language = document.value("language", std::string{});
         config.read_smart_with_full_verify = document.value("read_smart_with_full_verify", false);
+        if (document.contains("backup_folder")) {
+            const auto& folder = document.at("backup_folder");
+            if (!folder.is_string() || folder.get<std::string>().empty()) {
+                return std::unexpected(IoError{IoErrorKind::Other, 0, "backup_folder must be a path"});
+            }
+            config.backup_folder = path_from_utf8(folder.get<std::string>());
+        }
         if (document.contains("policy")) {
             const auto& policy = document.at("policy");
             if (!policy.is_object()) {
@@ -102,6 +109,12 @@ std::string config_to_json(const Config& config)
         document.erase("language");
     } else {
         document["language"] = config.language;
+    }
+    // Decision 0059: written only once chosen.
+    if (config.backup_folder) {
+        document["backup_folder"] = path_to_utf8(*config.backup_folder);
+    } else {
+        document.erase("backup_folder");
     }
     // Decision 0052: written only where it is on.
     if (config.read_smart_with_full_verify) {

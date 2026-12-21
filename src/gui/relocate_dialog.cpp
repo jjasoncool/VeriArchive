@@ -68,7 +68,7 @@ std::string label_of(const GuiState& state, const Uuid& archive)
 // its archive. `typed`: the new root as the operator gave it, or as the record
 // of a relocation resumed names it, which is checked as `archive relocate`
 // checks it (app::root_not_taken).
-void run_relocation(GuiState& state, RelocateRequest request, std::string typed)
+void run_relocation_now(GuiState& state, RelocateRequest request, std::string typed)
 {
     const auto archive = request.archive_uuid;
     const auto label = label_of(state, archive);
@@ -196,6 +196,15 @@ void run_relocation(GuiState& state, RelocateRequest request, std::string typed)
     if (state.archive_selected == archive) {
         show_details(state);
     }
+}
+
+// Decision 0060: where the backup is newer than the repository, asks first.
+void run_relocation(GuiState& state, RelocateRequest request, std::string typed)
+{
+    auto pending = std::make_shared<std::pair<RelocateRequest, std::string>>(std::move(request), std::move(typed));
+    before_new_records(state, [pending](GuiState& state) {
+        run_relocation_now(state, std::move(pending->first), std::move(pending->second));
+    });
 }
 
 // ---- The dialog -------------------------------------------------------------

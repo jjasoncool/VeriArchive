@@ -124,7 +124,8 @@ std::int64_t SqliteDatabase::last_insert_rowid() const
     return sqlite3_last_insert_rowid(database_);
 }
 
-std::expected<void, IoError> SqliteDatabase::copy_to(const std::filesystem::path& destination) const
+std::expected<void, IoError> SqliteDatabase::copy_to(
+    const std::filesystem::path& destination, std::string_view journal_mode) const
 {
     sqlite3* copy = nullptr;
     const auto failed = [&copy]() {
@@ -147,6 +148,11 @@ std::expected<void, IoError> SqliteDatabase::copy_to(const std::filesystem::path
     // step's error, if any, on the copy's connection.
     const int stepped = sqlite3_backup_step(backup, -1);
     if (sqlite3_backup_finish(backup) != SQLITE_OK || stepped != SQLITE_DONE) {
+        return failed();
+    }
+    if (!journal_mode.empty() &&
+        sqlite3_exec(copy, ("PRAGMA journal_mode=" + std::string(journal_mode)).c_str(), nullptr, nullptr, nullptr) !=
+            SQLITE_OK) {
         return failed();
     }
     if (sqlite3_close(copy) != SQLITE_OK) {

@@ -1,0 +1,454 @@
+#include "test_support.h"
+
+#include "engine_fixture.h"
+
+#include "core/engine/repository_backup.h"
+
+#include <sqlite3.h>
+
+#include <chrono>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <functional>
+#include <string>
+#include <system_error>
+
+// Decisions 0059 and 0060: the repository's backup, its witnesses, and two
+// computers that take turns through it. SAMPLE DATA: every repository, folder,
+// device and record here is made by the tests, in temporary folders.
+
+namespace {
+
+// A temporary folder of its own (a backup folder, or a second computer's).
+struct Place {
+    std::filesystem::path root;
+    Place()
+    {
+        root = std::filesystem::temp_directory_path() /
+               ("va-backup-SAMPLE-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::filesystem::create_directories(root);
+    }
+    ~Place()
+    {
+        std::error_code error;
+        std::filesystem::remove_all(root, error);
+    }
+    Place(const Place&) = delete;
+    Place& operator=(const Place&) = delete;
+};
+
+// A clock that moves a second each time it is read, so that every backup's
+// witness has a name of its own.
+std::function<va::Timestamp()> ticking()
+{
+    auto seconds = std::make_shared<int>(0);
+    return [seconds]() { return std::format("2026-12-18T05:{:02}:{:02}Z", *seconds / 60, (*seconds)++ % 60); };
+}
+
+va::BackupServices services_of(test::EngineFixture& fixture, const va::RepositoryLayout& layout,
+    const std::function<va::Timestamp()>& clock)
+{
+    return va::BackupServices{*fixture.repository.files, *fixture.repository.writer, fixture.media, layout,
+        fixture.repository.context.repository_uuid, "0.1.0", {}, clock};
+}
+
+// A registered and verified archive in the fixture's repository.
+va::Uuid registered_and_verified(test::EngineFixture& fixture)
+{
+    fixture.archive.add_file("a.txt", "a (sample data)");
+    fixture.archive.add_file("photos/b.jpg", "b (sample data)");
+    const auto registered = fixture.register_root(fixture.archive.root());
+    CHECK(registered.has_value());
+    CHECK(fixture.verify(fixture.archive.root()).has_value());
+    return registered ? registered->archive_uuid : va::Uuid{};
+}
+
+std::size_t witness_count(test::EngineFixture& fixture, const std::filesystem::path& folder)
+{
+    return va::read_witnesses(*fixture.repository.files,
+               va::backup_of(folder, fixture.repository.context.repository_uuid))
+        .witnesses.size();
+}
+
+// A verification made on the computer of `layout`, recorded as a
+// verification records one: its run and its media evidence (sample data).
+void verified_on(const va::RepositoryLayout& layout, const std::string& repository_uuid, const va::Uuid& archive,
+    const std::string& run_id)
+{
+    auto store = va::ArchiveStore::open(layout);
+    CHECK(store.has_value());
+    if (!store) {
+        return;
+    }
+    const auto recorded = store->write_transaction([&]() -> std::expected<void, va::IoError> {
+        va::VerifyRunRecord run;
+        run.run_id = run_id;
+        run.archive_uuid = archive;
+        run.revision = 1;
+        run.mode = "FULL";
+        run.started = "2026-12-18T06:00:00Z";
+        run.finished = "2026-12-18T06:00:01Z";
+        run.result = "PASSED";
+        run.host = "SAMPLE-COMPUTER";
+        run.counts_json = "{}";
+        if (auto appended = store->append_verify_run(run, repository_uuid); !appended) {
+            return std::unexpected(appended.error());
+        }
+        return store->insert_evidence({archive, run_id, run.started, "{}", "MATCH", ""});
+    });
+    CHECK(recorded.has_value());
+}
+
+void sql_on(const std::filesystem::path& database, const char* sql)
+{
+    sqlite3* connection = nullptr;
+    const auto name = database.u8string();
+    sqlite3_open(reinterpret_cast<const char*>(name.c_str()), &connection);
+    CHECK(sqlite3_exec(connection, sql, nullptr, nullptr, nullptr) == SQLITE_OK);
+    sqlite3_close(connection);
+}
+
+std::size_t put_aside(const std::filesystem::path& root)
+{
+    std::size_t count = 0;
+    const auto prefix = root.filename().string() + ".before-update-";
+    for (const auto& entry : std::filesystem::directory_iterator(root.parent_path())) {
+        if (entry.path().filename().string().starts_with(prefix)) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+// The witness format is fixed (decision 0059, point 4): its keys in
+// alphabetical order, one line, and read back as written.
+void a_witness_has_a_fixed_form()
+{
+    va::Witness witness;
+    witness.repository_uuid = "c0ffee00-0000-4000-8000-000000000059";
+    witness.created = "2026-12-18T05:00:00Z";
+    witness.app_version = "1.3.7";
+    witness.records.runs = 2;
+    witness.records.evidence = 3;
+    witness.records.last_row_hash = "ab";
+    witness.records.items_blake3 = "cd";
+    witness.records.records_blake3 = "ef";
+    witness.records.manifests = {{"c0ffee00-0000-4000-8000-000000000001", 1, "11", "22"}};
+    const auto text = va::witness_json(witness);
+    CHECK(text ==
+          "{\"app_version\":\"1.3.7\",\"created\":\"2026-12-18T05:00:00Z\",\"evidence\":3,"
+          "\"format\":\"veriarchive-witness\",\"items_blake3\":\"cd\",\"last_row_hash\":\"ab\","
+          "\"manifests\":[{\"archive_uuid\":\"c0ffee00-0000-4000-8000-000000000001\",\"body_blake3\":\"22\","
+          "\"header_blake3\":\"11\",\"revision\":1}],\"records_blake3\":\"ef\","
+          "\"repository_uuid\":\"c0ffee00-0000-4000-8000-000000000059\",\"runs\":2,\"version\":1}\n");
+    const auto read = va::parse_witness(text);
+    CHECK(read && read->repository_uuid == witness.repository_uuid && read->created == witness.created &&
+          read->records.runs == 2 && read->records.evidence == 3 && read->records.manifests == witness.records.manifests &&
+          read->records.records_blake3 == "ef");
+    CHECK(!va::parse_witness("{\"format\":\"veriarchive-witness\",\"version\":2}"));
+    CHECK(!va::parse_witness("not a witness"));
+}
+
+// Decision 0059: a backup holds a complete repository, the config file, and a
+// witness; the repository records it, and stands up to date with it.
+void a_backup_holds_the_repository_and_leaves_a_witness()
+{
+    test::EngineFixture fixture;
+    const auto archive = registered_and_verified(fixture);
+    Place nas;
+    {
+        std::ofstream(fixture.repository.context.config_file) << "{}\n";
+    }
+    auto services = services_of(fixture, fixture.repository.context.repo, ticking());
+    const auto made = va::back_up_repository(services, {nas.root, fixture.repository.context.config_file, false},
+        test::not_cancelled(), test::no_progress());
+    CHECK(made.has_value());
+    if (!made) {
+        std::cerr << "  backup: " << made.error().message << '\n';
+        return;
+    }
+    const auto backup = va::backup_of(nas.root, fixture.repository.context.repository_uuid);
+    CHECK(made->backup == backup && made->manifests == 1 && made->written.records.runs == 1);
+    CHECK(std::filesystem::exists(backup / "data" / "repository.json"));
+    CHECK(std::filesystem::exists(backup / "data" / "veriarchive.db"));
+    CHECK(std::filesystem::exists(backup / "data" / "manifests" / archive / "r0001.vam"));
+    CHECK(std::filesystem::exists(backup / "config.json"));
+    CHECK(!std::filesystem::exists(backup / "data.new") && !std::filesystem::exists(backup / "data.old"));
+    CHECK(witness_count(fixture, nas.root) == 1);
+    const auto base = va::backup_base(fixture.store);
+    CHECK(base && base->records_blake3 == made->written.records.records_blake3 && base->runs == 1);
+    const auto standing = va::backup_standing(services, fixture.store, nas.root);
+    CHECK(standing && standing->standing == va::Standing::UpToDate);
+    // The backup's database is in the rollback-journal mode: WAL needs a local
+    // file system, and a backup folder may be a network folder.
+    {
+        auto copy = va::ArchiveStore::open_read_only(va::RepositoryLayout{backup / "data"});
+        CHECK(copy.has_value());
+    }
+    // Witnesses are never removed: a second backup adds one.
+    CHECK(va::back_up_repository(services, {nas.root, std::nullopt, false}, test::not_cancelled(), test::no_progress())
+              .has_value());
+    CHECK(witness_count(fixture, nas.root) == 2);
+}
+
+// Decision 0059, point 2: where a backup may not go, and a network folder.
+void a_backup_goes_only_where_it_is_safe()
+{
+    test::EngineFixture fixture;
+    registered_and_verified(fixture);
+    Place nas;
+    auto services = services_of(fixture, fixture.repository.context.repo, ticking());
+    const auto refused = [&](const std::filesystem::path& folder) {
+        return va::backup_folder_refused(services, fixture.store, folder);
+    };
+    CHECK(!refused(nas.root));
+    CHECK(refused("relative-SAMPLE").has_value());
+    const auto inside = refused(fixture.repository.context.repo.root / "inside-SAMPLE");
+    CHECK(inside && inside->starts_with("the backup folder lies inside the repository"));
+
+    // Sample devices: the archive's volume, the repository's, and the backup
+    // folder's, each a volume of its own.
+    fixture.media.volume.devices.front().device_ref = "SAMPLE-ARCHIVE-DEVICE";
+    auto repository_volume = test::fake_volume(fixture.repository.context.repo.root);
+    repository_volume.filesystem_uuid = "5555666677778888";
+    repository_volume.devices.front().device_ref = "SAMPLE-REPOSITORY-DEVICE";
+    auto backup_volume = test::fake_volume(nas.root);
+    backup_volume.filesystem_uuid = "9999aaaabbbbcccc";
+    backup_volume.devices.front().device_ref = "SAMPLE-REPOSITORY-DEVICE";
+    fixture.media.extra_volumes = {repository_volume, backup_volume};
+    const auto beside_repository = refused(nas.root);
+    CHECK(beside_repository && beside_repository->find("holds the repository") != std::string::npos);
+    fixture.media.extra_volumes.back().devices.front().device_ref = "SAMPLE-ARCHIVE-DEVICE";
+    const auto on_an_archive = refused(nas.root);
+    CHECK(on_an_archive && on_an_archive->find("holds registered archives (ARCH-0001)") != std::string::npos);
+    fixture.media.extra_volumes.back().devices.front().device_ref = "SAMPLE-OTHER-DEVICE";
+    CHECK(!refused(nas.root));
+    // A network folder is never the repository's device or an archive's.
+    fixture.media.extra_volumes.back().devices.front().device_ref = "SAMPLE-ARCHIVE-DEVICE";
+    services.on_network = [](const std::filesystem::path&) { return true; };
+    CHECK(!refused(nas.root));
+    // Refused before anything is written.
+    services.on_network = {};
+    const auto made = va::back_up_repository(services, {nas.root, std::nullopt, false}, test::not_cancelled(),
+        test::no_progress());
+    CHECK(!made && made.error().kind == va::BackupFailure::Kind::Refused);
+    CHECK(!std::filesystem::exists(va::backup_of(nas.root, fixture.repository.context.repository_uuid)));
+}
+
+// Decision 0059, point 3: an unfinished operation, a repository that is not
+// sound, a backup the repository does not hold, and a stopped backup.
+void a_backup_replaces_only_what_it_should()
+{
+    test::EngineFixture fixture;
+    registered_and_verified(fixture);
+    Place nas;
+    auto services = services_of(fixture, fixture.repository.context.repo, ticking());
+    const auto back_up = [&](bool replace, va::CancelToken& cancel) {
+        return va::back_up_repository(services, {nas.root, std::nullopt, replace}, cancel, test::no_progress());
+    };
+    CHECK(back_up(false, test::not_cancelled()).has_value());
+
+    CHECK(fixture.store.set_setting("run:SAMPLE-RUN", "{}").has_value());
+    const auto unfinished = back_up(false, test::not_cancelled());
+    CHECK(!unfinished && unfinished.error().kind == va::BackupFailure::Kind::Unfinished &&
+          unfinished.error().details == std::vector<std::string>{"an unfinished verification (run SAMPLE-RUN)"});
+    CHECK(fixture.store.remove_setting("run:SAMPLE-RUN").has_value());
+
+    // A stopped backup leaves the one before as it was.
+    va::CancelToken stop;
+    stop.cancel();
+    const auto stopped = back_up(false, stop);
+    CHECK(!stopped && stopped.error().kind == va::BackupFailure::Kind::Cancelled);
+    const auto backup = va::backup_of(nas.root, fixture.repository.context.repository_uuid);
+    CHECK(std::filesystem::exists(backup / "data" / "repository.json") && !std::filesystem::exists(backup / "data.new"));
+    CHECK(witness_count(fixture, nas.root) == 1);
+
+    // The repository now holds fewer verifications than the backup recorded
+    // (sample data: its newest run removed): the backup is kept unless replaced.
+    fixture.repository.execute("DELETE FROM verify_runs WHERE rowid = (SELECT MAX(rowid) FROM verify_runs)");
+    const auto differs = back_up(false, test::not_cancelled());
+    CHECK(!differs && differs.error().kind == va::BackupFailure::Kind::Differs && !differs.error().details.empty() &&
+          differs.error().details.front().starts_with("this repository holds fewer verifications (0)"));
+    const auto replaced = back_up(true, test::not_cancelled());
+    CHECK(replaced && !replaced->replaced.empty());
+    CHECK(witness_count(fixture, nas.root) == 2);
+
+    // A repository whose chain is broken is never backed up.
+    verified_on(fixture.repository.context.repo, fixture.repository.context.repository_uuid,
+        fixture.store.archives()->front().archive_uuid, "SAMPLE-RUN-2");
+    verified_on(fixture.repository.context.repo, fixture.repository.context.repository_uuid,
+        fixture.store.archives()->front().archive_uuid, "SAMPLE-RUN-3");
+    fixture.repository.execute("UPDATE verify_runs SET result = 'FAILED' WHERE run_id = 'SAMPLE-RUN-2'");
+    const auto unsound = back_up(true, test::not_cancelled());
+    CHECK(!unsound && unsound.error().kind == va::BackupFailure::Kind::Unsound);
+}
+
+// Decision 0060: two computers take turns through one backup folder. A is
+// the fixture's repository; B a second computer's, set up from the backup.
+void two_computers_take_turns()
+{
+    test::EngineFixture fixture;
+    const auto archive = registered_and_verified(fixture);
+    const auto& uuid = fixture.repository.context.repository_uuid;
+    Place nas;
+    Place computer_b;
+    const auto clock = ticking();
+    auto a = services_of(fixture, fixture.repository.context.repo, clock);
+    const auto back_up_a = [&] {
+        const auto made = va::back_up_repository(a, {nas.root, std::nullopt, false}, test::not_cancelled(),
+            test::no_progress());
+        CHECK(made.has_value());
+        if (!made) {
+            std::cerr << "  backup of A: " << made.error().message << '\n';
+        }
+    };
+    back_up_a();
+    const va::RepositoryLayout b_layout{computer_b.root / "data"};
+    std::filesystem::copy(va::backup_of(nas.root, uuid) / "data", b_layout.root,
+        std::filesystem::copy_options::recursive);
+    auto b = services_of(fixture, b_layout, clock);
+    const auto standing_of_b = [&] {
+        auto store = va::ArchiveStore::open_read_only(b_layout);
+        auto standing = va::backup_standing(b, *store, nas.root);
+        CHECK(standing.has_value());
+        return standing ? standing->standing : va::Standing::NoBackup;
+    };
+    const auto update_b = [&](va::UpdateRequest request) {
+        request.folder = nas.root;
+        return va::update_from_backup(b, request, test::not_cancelled(), test::no_progress());
+    };
+    CHECK(standing_of_b() == va::Standing::UpToDate);
+
+    // A records more and backs up: the backup is newer; B updates, forward.
+    verified_on(fixture.repository.context.repo, uuid, archive, "SAMPLE-A-1");
+    CHECK(standing_of_b() == va::Standing::UpToDate);
+    back_up_a();
+    CHECK(standing_of_b() == va::Standing::BackupNewer);
+    const auto plan = va::plan_update(b, {nas.root, false, false});
+    CHECK(plan && plan->runs.size() == 1 && plan->runs.front().run.run_id == "SAMPLE-A-1" && plan->revisions.empty() &&
+          plan->joined.empty());
+    const auto updated = update_b({});
+    CHECK(updated && updated->updated && std::filesystem::exists(updated->set_aside));
+    CHECK(standing_of_b() == va::Standing::UpToDate);
+    CHECK(put_aside(b_layout.root) == 1);
+
+    // B verifies without updating while A records more: B's verification is
+    // joined after the backup's, and no witness breaks.
+    verified_on(fixture.repository.context.repo, uuid, archive, "SAMPLE-A-2");
+    back_up_a();
+    verified_on(b_layout, uuid, archive, "SAMPLE-B-1");
+    CHECK(standing_of_b() == va::Standing::VerificationsSince);
+    const auto joined = update_b({});
+    CHECK(joined && joined->updated && joined->joined.size() == 1 && joined->joined.front().run_id == "SAMPLE-B-1");
+    CHECK(put_aside(b_layout.root) == 1);
+    {
+        auto store = va::ArchiveStore::open_read_only(b_layout);
+        const auto chain = store->check_history(uuid);
+        CHECK(chain && !chain->first_broken_run && chain->runs == 4);
+        for (const auto& [path, witness] : va::read_witnesses(*fixture.repository.files, va::backup_of(nas.root, uuid))
+                 .witnesses) {
+            const auto held = va::holds_witness(*store, *fixture.repository.files, b_layout, uuid, witness);
+            CHECK(held && held->kind == va::WitnessDifference::Kind::Held);
+        }
+        const auto evidence = store->run_evidence("SAMPLE-B-1");
+        CHECK(evidence && *evidence);
+    }
+    CHECK(standing_of_b() == va::Standing::ThisNewer);
+    // B backs up, which A's next backup must hold.
+    CHECK(va::back_up_repository(b, {nas.root, std::nullopt, false}, test::not_cancelled(), test::no_progress())
+              .has_value());
+    {
+        const auto a_stands = va::backup_standing(a, fixture.store, nas.root);
+        CHECK(a_stands && a_stands->standing == va::Standing::BackupNewer);
+        const auto refused = va::back_up_repository(a, {nas.root, std::nullopt, false}, test::not_cancelled(),
+            test::no_progress());
+        CHECK(!refused && refused.error().kind == va::BackupFailure::Kind::Differs);
+    }
+
+    // A new revision comes in only where named (decision 0058's rule).
+    Place nas_two;
+    CHECK(va::back_up_repository(a, {nas_two.root, std::nullopt, false}, test::not_cancelled(), test::no_progress())
+              .has_value());
+    std::error_code error;
+    std::filesystem::remove_all(b_layout.root, error);
+    std::filesystem::copy(va::backup_of(nas_two.root, uuid) / "data", b_layout.root,
+        std::filesystem::copy_options::recursive);
+    fixture.archive.put(fixture.archive.root() / "a.txt", "a, changed by the operator (sample data)");
+    va::RegisterRequest again;
+    again.root = fixture.archive.root();
+    again.new_revision = true;
+    CHECK(fixture.register_root(again).has_value());
+    CHECK(va::back_up_repository(a, {nas_two.root, std::nullopt, false}, test::not_cancelled(), test::no_progress())
+              .has_value());
+    const auto revisions_plan = va::plan_update(b, {nas_two.root, false, false});
+    CHECK(revisions_plan && revisions_plan->revisions.size() == 1 && revisions_plan->revisions.front().revision == 2 &&
+          revisions_plan->revisions.front().difference &&
+          revisions_plan->revisions.front().difference->differences.size() == 1);
+    va::UpdateRequest unnamed{nas_two.root, false, false};
+    const auto not_named = va::update_from_backup(b, unnamed, test::not_cancelled(), test::no_progress());
+    CHECK(!not_named && not_named.error().kind == va::BackupFailure::Kind::NewRevisions);
+    va::UpdateRequest named{nas_two.root, true, false};
+    const auto taken = va::update_from_backup(b, named, test::not_cancelled(), test::no_progress());
+    CHECK(taken && taken->updated);
+    {
+        auto store = va::ArchiveStore::open_read_only(b_layout);
+        const auto revision = store->revision(archive, 2);
+        CHECK(revision && *revision);
+    }
+
+    // Both changed: nothing is joined unless the backup is taken.
+    verified_on(fixture.repository.context.repo, uuid, archive, "SAMPLE-A-3");
+    CHECK(va::back_up_repository(a, {nas_two.root, std::nullopt, false}, test::not_cancelled(), test::no_progress())
+              .has_value());
+    {
+        auto store = va::ArchiveStore::open(b_layout);
+        CHECK(store->insert_archive({"c0ffee00-0000-4000-8000-0000000000b2", "ARCH-0099", "2026-12-18T06:00:00Z", 0,
+                                        "REGISTRATION_INCOMPLETE", "", ""})
+                  .has_value());
+        const auto standing = va::backup_standing(b, *store, nas_two.root);
+        CHECK(standing && standing->standing == va::Standing::BothChanged);
+    }
+    const auto both = va::update_from_backup(b, unnamed, test::not_cancelled(), test::no_progress());
+    CHECK(!both && both.error().kind == va::BackupFailure::Kind::Differs);
+    va::UpdateRequest take{nas_two.root, true, true};
+    const auto took = va::update_from_backup(b, take, test::not_cancelled(), test::no_progress());
+    CHECK(took && took->updated);
+    {
+        auto store = va::ArchiveStore::open_read_only(b_layout);
+        const auto sample = store->find_archive("c0ffee00-0000-4000-8000-0000000000b2");
+        CHECK(sample && !*sample);
+    }
+    CHECK(put_aside(b_layout.root) == 1);
+
+    // An unfinished operation here keeps the update off.
+    verified_on(fixture.repository.context.repo, uuid, archive, "SAMPLE-A-4");
+    CHECK(va::back_up_repository(a, {nas_two.root, std::nullopt, false}, test::not_cancelled(), test::no_progress())
+              .has_value());
+    {
+        auto store = va::ArchiveStore::open(b_layout);
+        CHECK(store->set_setting("registration:c0ffee00-0000-4000-8000-0000000000b3", "{}").has_value());
+    }
+    const auto unfinished = va::update_from_backup(b, unnamed, test::not_cancelled(), test::no_progress());
+    CHECK(!unfinished && unfinished.error().kind == va::BackupFailure::Kind::Unfinished);
+    {
+        auto store = va::ArchiveStore::open(b_layout);
+        CHECK(store->remove_setting("registration:c0ffee00-0000-4000-8000-0000000000b3").has_value());
+    }
+    // A backup that is not sound is never taken.
+    sql_on(va::backup_of(nas_two.root, uuid) / "data" / "veriarchive.db",
+        "UPDATE verify_runs SET result = 'FAILED' WHERE run_id = 'SAMPLE-A-3'");
+    const auto unsound = va::update_from_backup(b, unnamed, test::not_cancelled(), test::no_progress());
+    CHECK(!unsound && unsound.error().kind == va::BackupFailure::Kind::Unsound);
+}
+
+} // namespace
+
+void repository_backup_tests()
+{
+    a_witness_has_a_fixed_form();
+    a_backup_holds_the_repository_and_leaves_a_witness();
+    a_backup_goes_only_where_it_is_safe();
+    a_backup_replaces_only_what_it_should();
+    two_computers_take_turns();
+}

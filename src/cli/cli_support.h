@@ -106,7 +106,7 @@ std::string program_version();
 // file content and so reports no bytes), manifests read (repo
 // rebuild-index), or one manifest's entries read and then its bytes copied
 // (import, export).
-enum class ProgressUnit { files, entries, manifests, manifest };
+enum class ProgressUnit { files, entries, manifests, manifest, copied_manifests };
 
 // Progress on stderr, one line rewritten in place, at most five updates a
 // second besides the one that completes the count; silent in --json mode. Hashing shows the share done by bytes, the
@@ -150,6 +150,8 @@ private:
 // stays in English. Warnings and failures are translated for text output.
 void print_json(const nlohmann::json& document);
 void print_warning(const app::Text& text, const std::string& message);
+// "note: ..." on stderr, as the notes of an open are said (decision 0032).
+void print_note(const app::Text& text, const std::string& message);
 
 // Two compared archives, or two revisions of one (decision 0058's import of a
 // newer revision), as `archive compare` gives them: in --json, and as text on

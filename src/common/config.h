@@ -42,6 +42,10 @@ struct Config {
     // "hdd" or "ssd" (or true or false). Read only: config_to_json keeps the
     // file's own "io" as it is.
     std::map<std::string, bool> rotational_override;
+    // Decision 0059: the backup folder, where the repository is backed up and
+    // its witnesses kept; a relative path is read against the config file's
+    // folder, as `repository` is (decision 0019). None until it is chosen.
+    std::optional<std::filesystem::path> backup_folder;
 };
 
 // Missing file is distinct from malformed or inaccessible configuration.

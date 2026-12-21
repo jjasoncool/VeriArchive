@@ -1,4 +1,4 @@
-// `repo init | info | rebuild-index | verify-history`.
+// `repo init | info | rebuild-index | verify-history | backup | update`.
 // info shows the active RepositoryRoot, its uuid and how it was selected (R-85),
 // this program's version (decision 0037), and where each copy of its database
 // kept before an upgrade is (decision 0032), also after its error where the
@@ -6,14 +6,19 @@
 #include "cli/commands.h"
 
 #include "app/archive_roots.h"
+#include "app/backup.h"
 #include "app/history.h"
+#include "app/local_time.h"
 #include "app/plain_words.h"
 #include "app/session.h"
+#include "common/time.h"
 #include "common/utf8.h"
 #include "core/engine/rebuild_index.h"
 #include "core/engine/recorded_manifest.h"
+#include "core/engine/repository_backup.h"
 #include "core/repository/repository.h"
 #include "platform/file_system.h"
+#include "platform/file_writer.h"
 #include "platform/interrupt.h"
 #include "platform/media_enumerator.h"
 
@@ -59,6 +64,19 @@ int info(const Arguments& arguments, const Session& session)
     if (!beside.empty()) {
         print_warning(arguments.text, app::repository_beside_archives(context.repo.root, beside));
     }
+    // Decision 0059: the backup folder and the last backup, as the repository
+    // records it; the backup folder itself is not read.
+    const auto folder = app::backup_folder(context);
+    const auto backup_text = folder ? path_to_utf8(*folder) : std::string();
+    std::optional<app::LastBackup> last;
+    if (auto store = ArchiveStore::open_read_only(context.repo)) {
+        last = app::last_backup(*store, current_timestamp());
+    }
+    nlohmann::json last_json = nullptr;
+    if (last && last->base) {
+        last_json = {{"created", last->base->created}, {"verifications_since", last->runs_since},
+            {"recorded_since", last->changed}, {"due", last->due}};
+    }
     // Where each copy of the database kept before an upgrade is, for as long
     // as it is in RepositoryRoot (decision 0032), not only at the open that
     // made it: the files themselves say it.
@@ -71,6 +89,8 @@ int info(const Arguments& arguments, const Session& session)
             {"app_version", program_version()},
             {"database_copies_before_upgrade", copies_json(context.repo)},
             {"archives_on_repository_device", beside},
+            {"backup_folder", backup_text},
+            {"last_backup", last_json},
         });
     } else {
         const auto& text = arguments.text;
@@ -82,7 +102,13 @@ int info(const Arguments& arguments, const Session& session)
         for (const auto& line : app::copy_before_upgrade_lines(text, context.repo)) {
             std::cout << line << '\n';
         }
-        std::cout << text("Back up RepositoryRoot: losing it loses all verification history.") << '\n';
+        if (folder) {
+            std::cout << text.format("backup folder: {}", backup_text) << '\n';
+        }
+        if (last) {
+            std::cout << app::last_backup_line(text, *last) << '\n';
+        }
+        std::cout << text("Back up the repository: losing it loses all verification history (repo backup).") << '\n';
     }
     return exit_code::passed;
 }
@@ -126,10 +152,48 @@ int verify_history(const Arguments& arguments, const Session& session)
         return report_failure(arguments, {exit_code::repository, check.error().message});
     }
     const bool intact = !check->first_broken_run;
+    // Decision 0059, point 5: the witnesses in the backup folder, where it is set and can be read.
+    std::optional<app::WitnessesCheck> witnesses;
+    const auto folder = app::backup_folder(session.context);
+    if (folder) {
+        app::BackupPlatform platform;
+        auto writer = platform::make_file_writer();
+        auto services = app::backup_services(session.context, platform, *writer, program_version());
+        auto checked = app::check_witnesses(services, *store, *folder);
+        if (!checked) {
+            return report_failure(arguments, {exit_code::repository, checked.error().message});
+        }
+        witnesses = std::move(*checked);
+    }
+    const bool held = !witnesses || witnesses->differences.empty();
     if (arguments.json) {
-        print_json({{"runs", check->runs}, {"intact", intact},
-            {"first_broken_run", check->first_broken_run.value_or("")}, {"problem", check->problem}});
-    } else if (intact) {
+        nlohmann::json document{{"runs", check->runs}, {"intact", intact},
+            {"first_broken_run", check->first_broken_run.value_or("")}, {"problem", check->problem}};
+        if (witnesses) {
+            document["witnesses"] = {{"backup_folder", path_to_utf8(*folder)}, {"reached", witnesses->reached},
+                {"count", witnesses->witnesses}, {"latest", witnesses->latest},
+                {"differences", witnesses->differences}};
+        }
+        print_json(document);
+        return intact && held ? exit_code::passed : exit_code::failed;
+    }
+    if (witnesses) {
+        const auto& text = arguments.text;
+        if (!witnesses->reached) {
+            print_warning(text, "the backup folder " + path_to_utf8(*folder) +
+                                    " cannot be read: the witnesses were not checked");
+        } else if (witnesses->witnesses == 0) {
+            std::cout << text.format("Witnesses: none yet in {}.", path_to_utf8(*folder)) << '\n';
+        } else if (held) {
+            std::cout << text.format("Witnesses: {} in {}, the latest of {}: this repository holds every one.",
+                             witnesses->witnesses, path_to_utf8(*folder), app::local_time(witnesses->latest, text))
+                      << '\n';
+        }
+        for (const auto& difference : witnesses->differences) {
+            print_warning(text, difference);
+        }
+    }
+    if (intact) {
         const auto& text = arguments.text;
         // Two calls: the compiler checks each literal template against its value.
         std::cout << (check->runs == 1
@@ -143,7 +207,7 @@ int verify_history(const Arguments& arguments, const Session& session)
                          text(check->problem))
                   << '\n';
     }
-    return intact ? exit_code::passed : exit_code::failed;
+    return intact && held ? exit_code::passed : exit_code::failed;
 }
 
 // A revision whose manifest the rebuild could not read, as --json gives it.
@@ -335,17 +399,309 @@ int rebuild(const Arguments& arguments, const Session& session)
     return all_read && !replaced ? exit_code::passed : exit_code::passed_with_warnings;
 }
 
+// How a backup or an update that did not happen ends (decisions 0059, 0060).
+int backup_failure(const Arguments& arguments, const BackupFailure& failure)
+{
+    int code = exit_code::failed;
+    switch (failure.kind) {
+    case BackupFailure::Kind::Refused:
+        code = exit_code::usage;
+        break;
+    case BackupFailure::Kind::Unfinished:
+    case BackupFailure::Kind::Differs:
+    case BackupFailure::Kind::NewRevisions:
+        code = exit_code::identity_decision;
+        break;
+    case BackupFailure::Kind::Cancelled:
+        code = exit_code::incomplete;
+        break;
+    case BackupFailure::Kind::Unsound:
+    case BackupFailure::Kind::Failed:
+        code = exit_code::failed;
+        break;
+    }
+    if (arguments.json) {
+        print_json({{"error", failure.message}, {"exit_code", code}, {"details", failure.details}});
+        return code;
+    }
+    report_failure(arguments, {code, failure.message});
+    for (const auto& detail : failure.details) {
+        std::cerr << "  " << arguments.text(detail) << '\n';
+    }
+    return code;
+}
+
+std::optional<std::filesystem::path> folder_or_failure(const Arguments& arguments, const Session& session, int* code)
+{
+    auto folder = app::backup_folder(session.context);
+    if (!folder) {
+        *code = report_failure(arguments,
+            {exit_code::usage, "no backup folder is set: name one with `repo backup --to FOLDER`"});
+    }
+    return folder;
+}
+
+// `repo backup [--to FOLDER] [--replace] [--copy-witnesses]` (decision 0059).
+int backup(const Arguments& arguments, Session& session)
+{
+    const auto& text = arguments.text;
+    auto& context = session.context;
+    const auto configured = app::backup_folder(context);
+    std::filesystem::path folder;
+    if (const auto to = arguments.value("--to")) {
+        folder = app::typed_path(*to);
+    } else if (configured) {
+        folder = *configured;
+    } else {
+        return report_failure(arguments,
+            {exit_code::usage, "no backup folder is set: name one with `repo backup --to FOLDER`"});
+    }
+    const bool moved = configured && configured->lexically_normal() != folder.lexically_normal();
+    app::BackupPlatform platform;
+    auto services = app::backup_services(context, platform, *session.writer, program_version());
+    // Decision 0059, point 6: the witnesses of the folder before, where it changes.
+    if (moved) {
+        const auto earlier = read_witnesses(*platform.files, backup_of(*configured, context.repository_uuid));
+        if (!earlier.witnesses.empty()) {
+            if (arguments.has("--copy-witnesses")) {
+                const auto copied = app::copy_witnesses(services, *configured, folder);
+                if (!copied) {
+                    return report_failure(arguments, {exit_code::failed,
+                        "cannot copy the witnesses into the new backup folder: " + copied.error().message});
+                }
+                print_note(text, text.format("copied {} witnesses from the backup folder {}", *copied,
+                                     path_to_utf8(*configured)));
+            } else {
+                print_note(text, text.format("the backup folder before, {}, holds {} witnesses, the latest of {}; "
+                                             "they are not checked from now on unless copied: run the backup with "
+                                             "--copy-witnesses to copy them",
+                                     path_to_utf8(*configured), earlier.witnesses.size(),
+                                     app::local_time(earlier.witnesses.back().second.created, text)));
+            }
+        }
+    } else if (arguments.has("--copy-witnesses")) {
+        return report_failure(arguments,
+            {exit_code::usage, "--copy-witnesses is used only with --to, naming another backup folder"});
+    }
+    CancelToken cancel;
+    const platform::CancelOnInterrupt interrupt(cancel);
+    CliProgress progress(arguments, ProgressUnit::copied_manifests);
+    const auto outcome =
+        back_up_repository(services, {folder, context.config_file, arguments.has("--replace")}, cancel, progress);
+    progress.finish();
+    if (!outcome) {
+        return backup_failure(arguments, outcome.error());
+    }
+    if (!configured || moved) {
+        if (auto remembered = app::remember_backup_folder(context, *session.writer, folder); !remembered) {
+            print_warning(text, "the backup was made, but the config file could not remember its folder: " +
+                                    remembered.error().message);
+        }
+    }
+    if (arguments.json) {
+        print_json({{"backup", path_to_utf8(outcome->backup)}, {"witness", path_to_utf8(outcome->witness)},
+            {"manifests", outcome->manifests}, {"bytes", outcome->bytes}, {"replaced", outcome->replaced},
+            {"verifications", outcome->written.records.runs}});
+        return exit_code::passed;
+    }
+    std::cout << text.format("Backed up the repository into {}: {} manifests, {} verifications.",
+                     path_to_utf8(outcome->backup), outcome->manifests, outcome->written.records.runs)
+              << '\n'
+              << text.format("Witness: {}", path_to_utf8(outcome->witness)) << '\n';
+    for (const auto& replaced : outcome->replaced) {
+        print_warning(text, "replaced a backup that this repository did not hold: " + replaced);
+    }
+    return outcome->replaced.empty() ? exit_code::passed : exit_code::passed_with_warnings;
+}
+
+std::string standing_code(Standing standing)
+{
+    switch (standing) {
+    case Standing::NoBackup:
+        return "no-backup";
+    case Standing::UpToDate:
+        return "up-to-date";
+    case Standing::BackupNewer:
+        return "backup-newer";
+    case Standing::ThisNewer:
+        return "this-newer";
+    case Standing::VerificationsSince:
+        return "verifications-since";
+    case Standing::BothChanged:
+        return "both-changed";
+    case Standing::OtherRepository:
+        return "other-repository";
+    }
+    return {};
+}
+
+// What an update takes, as text (decision 0060, point 2).
+void print_plan(const Arguments& arguments, const UpdatePlan& plan)
+{
+    const auto& text = arguments.text;
+    for (const auto& incoming : plan.runs) {
+        std::cout << "  "
+                  << text.format("verification {} of {} on {}, {}: {}", incoming.run.run_id, incoming.label,
+                         incoming.run.host.empty() ? text("unknown computer") : incoming.run.host,
+                         app::local_time(incoming.run.finished.empty() ? incoming.run.started : incoming.run.finished,
+                             text),
+                         text(incoming.run.result))
+                  << '\n';
+    }
+    for (const auto& label : plan.archives_added) {
+        std::cout << "  " << text.format("archive added: {}", label) << '\n';
+    }
+    for (const auto& label : plan.archives_retired) {
+        std::cout << "  " << text.format("archive retired: {}", label) << '\n';
+    }
+    for (const auto& revision : plan.revisions) {
+        std::cout << "  "
+                  << (revision.new_archive
+                          ? text.format("new revision {} of {}, a new archive", revision.revision, revision.label)
+                          : text.format("new revision {} of {}", revision.revision, revision.label))
+                  << '\n';
+        if (revision.difference) {
+            print_comparison(text, *revision.difference);
+        } else if (!revision.unlisted.empty()) {
+            print_warning(text, "what this revision changes cannot be listed: " + revision.unlisted);
+        }
+    }
+    for (const auto& joining : plan.joined) {
+        std::cout << "  "
+                  << text.format("joined after the backup's: verification {} of {}", joining.run.run_id, joining.label)
+                  << '\n';
+    }
+    if (plan.smart_reads_replaced > 0) {
+        std::cout << "  "
+                  << text.format("{} SMART reads made here since the backup are replaced by the backup's",
+                         plan.smart_reads_replaced)
+                  << '\n';
+    }
+}
+
+nlohmann::json plan_json(const UpdatePlan& plan)
+{
+    auto runs = nlohmann::json::array();
+    for (const auto& incoming : plan.runs) {
+        runs.push_back({{"run_id", incoming.run.run_id}, {"label", incoming.label}, {"host", incoming.run.host},
+            {"finished", incoming.run.finished}, {"result", incoming.run.result}});
+    }
+    auto revisions = nlohmann::json::array();
+    for (const auto& revision : plan.revisions) {
+        revisions.push_back({{"archive_uuid", revision.archive_uuid}, {"label", revision.label},
+            {"revision", revision.revision}, {"new_archive", revision.new_archive},
+            {"difference", revision.difference ? comparison_json(*revision.difference) : nlohmann::json()},
+            {"unlisted", revision.unlisted}});
+    }
+    auto joined = nlohmann::json::array();
+    for (const auto& joining : plan.joined) {
+        joined.push_back(joining.run.run_id);
+    }
+    return {{"standing", standing_code(plan.standing.standing)}, {"verifications", runs}, {"revisions", revisions},
+        {"archives_added", plan.archives_added}, {"archives_retired", plan.archives_retired}, {"joined", joined},
+        {"smart_reads_replaced", plan.smart_reads_replaced}};
+}
+
+// `repo update [--newer-revision] [--take-backup]` (decision 0060).
+int update(const Arguments& arguments, Session& session)
+{
+    const auto& text = arguments.text;
+    auto& context = session.context;
+    int code = 0;
+    const auto folder = folder_or_failure(arguments, session, &code);
+    if (!folder) {
+        return code;
+    }
+    app::BackupPlatform platform;
+    auto services = app::backup_services(context, platform, *session.writer, program_version());
+    const UpdateRequest request{*folder, arguments.has("--newer-revision"), arguments.has("--take-backup")};
+    const auto plan = plan_update(services, request);
+    if (!plan) {
+        return backup_failure(arguments, plan.error());
+    }
+    const auto said = app::standing_message(text, plan->standing, *folder);
+    const auto standing = plan->standing.standing;
+    if (standing == Standing::NoBackup || standing == Standing::OtherRepository) {
+        return report_failure(arguments, {exit_code::failed, said});
+    }
+    if (standing == Standing::UpToDate || standing == Standing::ThisNewer) {
+        if (arguments.json) {
+            auto document = plan_json(*plan);
+            document["updated"] = false;
+            print_json(document);
+        } else {
+            std::cout << said << '\n';
+        }
+        return exit_code::passed;
+    }
+    if (!arguments.json) {
+        std::cout << said << '\n';
+        print_plan(arguments, *plan);
+    }
+    CancelToken cancel;
+    const platform::CancelOnInterrupt interrupt(cancel);
+    CliProgress progress(arguments, ProgressUnit::copied_manifests);
+    const auto outcome = update_from_backup(services, request, cancel, progress);
+    progress.finish();
+    if (!outcome) {
+        if (arguments.json) {
+            auto document = plan_json(*plan);
+            document["error"] = outcome.error().message;
+            document["details"] = outcome.error().details;
+            print_json(document);
+            return outcome.error().kind == BackupFailure::Kind::Cancelled ? exit_code::incomplete
+                                                                          : exit_code::identity_decision;
+        }
+        return backup_failure(arguments, outcome.error());
+    }
+    if (arguments.json) {
+        auto document = plan_json(outcome->plan);
+        document["updated"] = outcome->updated;
+        document["set_aside"] = path_to_utf8(outcome->set_aside);
+        auto joined = nlohmann::json::array();
+        for (const auto& run : outcome->joined) {
+            joined.push_back({{"run_id", run.run_id}, {"row_hash", run.row_hash}});
+        }
+        document["joined"] = joined;
+        print_json(document);
+        return exit_code::passed;
+    }
+    std::cout << text.format("Updated the repository from the backup; the repository as it was is kept at {}.",
+                     path_to_utf8(outcome->set_aside))
+              << '\n';
+    if (!outcome->joined.empty()) {
+        std::string runs;
+        for (const auto& run : outcome->joined) {
+            runs += (runs.empty() ? "" : ", ") + run.run_id;
+        }
+        print_note(text, text.format("joined {} verifications of this repository after the backup's; their hashes in "
+                                     "the history chain changed, so save their verification reports again: {}",
+                             outcome->joined.size(), runs));
+    }
+    return exit_code::passed;
+}
+
 } // namespace
 
 int repo_command(const Arguments& arguments)
 {
-    if (const auto problem = check_options(arguments, {}, {})) {
+    const auto action = arguments.words.size() == 2 ? arguments.words[1] : std::string{};
+    std::optional<Failure> problem;
+    if (action == "backup") {
+        problem = check_options(arguments, {"--replace", "--copy-witnesses"}, {"--to"});
+    } else if (action == "update") {
+        problem = check_options(arguments, {"--newer-revision", "--take-backup"}, {});
+    } else {
+        problem = check_options(arguments, {}, {});
+    }
+    if (problem) {
         return report_failure(arguments, *problem);
     }
-    const auto action = arguments.words.size() == 2 ? arguments.words[1] : std::string{};
-    if (action != "init" && action != "info" && action != "rebuild-index" && action != "verify-history") {
+    if (action != "init" && action != "info" && action != "rebuild-index" && action != "verify-history" &&
+        action != "backup" && action != "update") {
         return report_failure(arguments, {exit_code::usage,
-            "usage: repo init | info | rebuild-index | verify-history"});
+            "usage: repo init | info | rebuild-index | verify-history | backup [--to FOLDER] [--replace] "
+            "[--copy-witnesses] | update [--newer-revision] [--take-backup]"});
     }
 
     std::optional<RepositoryLayout> resolved;
@@ -359,6 +715,12 @@ int repo_command(const Arguments& arguments)
     }
     if (action == "verify-history") {
         return verify_history(arguments, *session);
+    }
+    if (action == "backup") {
+        return backup(arguments, *session);
+    }
+    if (action == "update") {
+        return update(arguments, *session);
     }
     return info(arguments, *session);
 }

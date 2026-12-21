@@ -56,10 +56,14 @@ void open_repository_session(GuiState& state, bool initialise)
     // filter may name an archive of it.
     state.history_check.reset();
     state.history_filter.reset();
+    // Decisions 0059 and 0060: what was found of the backup belongs to the
+    // repository open before; this one's backup folder is read anew.
+    state.backup_check = {};
     refresh_shell(state);
     refresh_settings(state);
     refresh_archives(state);
     refresh_history(state);
+    check_backup(state);
     // The attached devices of the last read belong to the repository open
     // before (attached_now): the archives of this one are matched anew, at
     // once where Archives or Devices is shown.

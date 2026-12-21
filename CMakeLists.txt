@@ -89,6 +89,7 @@ add_library(veriarchive_core
     src/core/engine/register_engine.cpp
     src/core/engine/registration_attempt.cpp
     src/core/engine/relocate_engine.cpp
+    src/core/engine/repository_backup.cpp
     src/core/engine/retire_archive.cpp
     src/core/engine/sha256sums.cpp
     src/core/engine/transfer.cpp
@@ -209,6 +210,7 @@ add_library(veriarchive_app
     src/app/adding_chunk_hashes.cpp
     src/app/archive_roots.cpp
     src/app/attached_devices.cpp
+    src/app/backup.cpp
     src/app/device_alerts.cpp
     src/app/smart_words.cpp
     src/app/enclosure_words.cpp
@@ -266,6 +268,7 @@ if(VERIARCHIVE_BUILD_GUI)
         src/gui/archive_detail.cpp
         src/gui/archive_rows.cpp
         src/gui/archives_page.cpp
+        src/gui/backup_actions.cpp
         src/gui/compare_choices.cpp
         src/gui/compare_dialog.cpp
         src/gui/device_reads.cpp
@@ -438,6 +441,7 @@ if(BUILD_TESTING)
         tests/unit/unfinished_operations_test.cpp
         tests/unit/register_engine_test.cpp
         tests/unit/relocate_test.cpp
+        tests/unit/repository_backup_test.cpp
         tests/unit/repository_test.cpp
         tests/unit/retire_archive_test.cpp
         tests/unit/scanner_test.cpp

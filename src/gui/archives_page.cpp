@@ -984,6 +984,9 @@ GtkWidget* build_archives_page(GuiState& state)
     GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     page.page = box;
 
+    // Decisions 0059 and 0060: back up, or update from the backup.
+    page.backup_banner = make_backup_banner(state);
+    gtk_box_append(GTK_BOX(box), page.backup_banner);
     gtk_box_append(GTK_BOX(box), build_overview(state));
 
     page.views = gtk_stack_new();
@@ -1014,6 +1017,7 @@ GtkWidget* build_archives_page(GuiState& state)
     page.root = GTK_WIDGET(adw_navigation_page_new(box, text("Archives").c_str()));
     page.navigation = adw_navigation_view_new();
     adw_navigation_view_add(ADW_NAVIGATION_VIEW(page.navigation), ADW_NAVIGATION_PAGE(page.root));
+    show_backup_banner(state);
     return page.navigation;
 }
 

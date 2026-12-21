@@ -18,6 +18,7 @@ void print_usage(const app::Text& text)
         "       veriarchive-cli --version\n"
         "\n"
         "  repo init | info | rebuild-index | verify-history\n"
+        "  repo backup [--to FOLDER] [--replace] [--copy-witnesses] | update [--newer-revision] [--take-backup]\n"
         "  media list\n"
         "  register <root_path> [--label ARCH-NNNN] [--io hdd|ssd] [--new-revision]\n"
         "           [--force-new-archive] [--copy-of UUID] [--write-media-copy]\n"

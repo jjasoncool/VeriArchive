@@ -222,7 +222,7 @@ VerifyRequest archive_request(const GuiState& state, const Uuid& archive, Verify
 // `shown_in` until another one is started there. A run left INCOMPLETE is the
 // one that Resume in its archive's details continues as the window ran it
 // (details_resume).
-void run_verification(GuiState& state, VerifyRequest request, const Uuid& shown_in)
+void run_verification_now(GuiState& state, VerifyRequest request, const Uuid& shown_in)
 {
     // Filled by the worker; read by `done`, which runs only after the worker finished.
     struct Interrupted {
@@ -487,6 +487,15 @@ void run_verification(GuiState& state, VerifyRequest request, const Uuid& shown_
     }
 }
 
+// Decision 0060: where the backup is newer than the repository, asks first.
+void run_verification(GuiState& state, VerifyRequest request, const Uuid& shown_in)
+{
+    auto pending = std::make_shared<VerifyRequest>(std::move(request));
+    before_new_records(state, [pending, shown_in](GuiState& state) {
+        run_verification_now(state, std::move(*pending), shown_in);
+    });
+}
+
 // What the dialog of "Verify a folder or volume..." answers into: the archive
 // whose details opened it, and its rows, which the dialog owns and which are
 // read when it answers.
@@ -551,12 +560,12 @@ bool reads_smart_first(const GuiState& state)
 // attached device, once for all of `runs`, after Windows asked the operator.
 // Where nothing is read (declined, no reader, another read waiting, nothing
 // attached), they start without SMART, and a toast says why.
-void start_verifications(GuiState& state, std::vector<ToStart> runs)
+void start_verifications_now(GuiState& state, std::vector<ToStart> runs)
 {
     const auto start = [](GuiState& state, std::vector<ToStart>& runs, const std::vector<SmartRead>& reads) {
         for (auto& run : runs) {
             run.request.smart_reads = reads;
-            run_verification(state, std::move(run.request), run.shown_in);
+            run_verification_now(state, std::move(run.request), run.shown_in);
         }
     };
     if (runs.empty()) {
@@ -581,7 +590,7 @@ void start_verifications(GuiState& state, std::vector<ToStart> runs)
     const auto without = [](GuiState& state, std::vector<ToStart>& runs, const std::string& why) {
         show_toast(state, state.text.format("Started without SMART: {}", why));
         for (auto& run : runs) {
-            run_verification(state, std::move(run.request), run.shown_in);
+            run_verification_now(state, std::move(run.request), run.shown_in);
         }
     };
     if (devices.empty()) {
@@ -620,6 +629,16 @@ void start_verifications(GuiState& state, std::vector<ToStart> runs)
     if (!started) {
         without(state, *pending, state.text("the device identity reader could not be started"));
     }
+}
+
+// Decision 0060: asked once for all of `runs`, where the backup is newer.
+void start_verifications(GuiState& state, std::vector<ToStart> runs)
+{
+    if (runs.empty()) {
+        return;
+    }
+    auto pending = std::make_shared<std::vector<ToStart>>(std::move(runs));
+    before_new_records(state, [pending](GuiState& state) { start_verifications_now(state, std::move(*pending)); });
 }
 
 // The request of FULL verify of `archive` by its uuid as `choice` asks for

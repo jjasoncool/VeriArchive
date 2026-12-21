@@ -72,6 +72,7 @@ constexpr CatalogEntry entries[] = {
         "       veriarchive-cli --version\n"
         "\n"
         "  repo init | info | rebuild-index | verify-history\n"
+        "  repo backup [--to FOLDER] [--replace] [--copy-witnesses] | update [--newer-revision] [--take-backup]\n"
         "  media list\n"
         "  register <root_path> [--label ARCH-NNNN] [--io hdd|ssd] [--new-revision]\n"
         "           [--force-new-archive] [--copy-of UUID] [--write-media-copy]\n"
@@ -91,6 +92,7 @@ constexpr CatalogEntry entries[] = {
         "      veriarchive-cli --version\n"
         "\n"
         "  repo init | info | rebuild-index | verify-history\n"
+        "  repo backup [--to FOLDER] [--replace] [--copy-witnesses] | update [--newer-revision] [--take-backup]\n"
         "  media list\n"
         "  register <root_path> [--label ARCH-NNNN] [--io hdd|ssd] [--new-revision]\n"
         "           [--force-new-archive] [--copy-of UUID] [--write-media-copy]\n"
@@ -195,8 +197,10 @@ constexpr CatalogEntry entries[] = {
         "rebuild-index` runs to its end: {}",
         "重建索引沒有填好新的資料庫；在 `repo rebuild-index` 完整執行完畢之前，任何指令都無法使用這個儲存庫：{}",
         Match::Cause},
-    {"usage: repo init | info | rebuild-index | verify-history",
-        "用法：repo init | info | rebuild-index | verify-history"},
+    {"usage: repo init | info | rebuild-index | verify-history | backup [--to FOLDER] [--replace] "
+        "[--copy-witnesses] | update [--newer-revision] [--take-backup]",
+        "用法：repo init | info | rebuild-index | verify-history | backup [--to FOLDER] [--replace] "
+        "[--copy-witnesses] | update [--newer-revision] [--take-backup]"},
     // src/cli/media_commands.cpp
     {"read-only", "唯讀"},
     {"filesystem_uuid: {}  short: {}", "filesystem_uuid：{}  短格式：{}"},
@@ -656,6 +660,244 @@ constexpr CatalogEntry entries[] = {
         "較新的版次才是正確的；封存自己磁碟上的副本，可能是任何拿到過那個磁碟的人寫上去的。"
         "只有在您知道它從哪裡來時，才加上 --newer-revision 匯入它"},
     {"what this revision changes cannot be listed: {}", "無法列出這個版次變更了什麼：{}", Match::Cause},
+    // Decisions 0059 and 0060: the backup, its witnesses, and two computers taking turns.
+    {"Backup", "備份"},
+    {"Backup folder", "備份資料夾"},
+    {"Not chosen yet: a folder on another device than the repository and the archives, or a network folder.",
+        "尚未選擇：請選擇與儲存庫和封存不同裝置上的資料夾，或網路資料夾。"},
+    {"Checking the backup folder...", "正在檢查備份資料夾…"},
+    {"The backup folder {} cannot be read now: the backup and its witnesses were not checked.",
+        "目前無法讀取備份資料夾 {}：沒有檢查備份和它的見證點。"},
+    {"Back up the repository into the backup folder.", "把儲存庫備份到備份資料夾。"},
+    {"Take what another computer backed up there.", "取用另一台電腦備份在那裡的內容。"},
+    {"A backup never goes onto an archive's disk, nor onto the disk that holds the repository. Each backup leaves a "
+        "witness in the backup folder, which tells an older or another copy of the repository.",
+        "備份絕不會放到封存的硬碟上，也不會放到存放儲存庫的硬碟上。每次備份都會在備份資料夾留下一個見證點，"
+        "用來分辨較舊或另一份儲存庫副本。"},
+    {"Checking the witnesses in the backup folder...", "正在檢查備份資料夾中的見證點…"},
+    {"The backup folder {} cannot be read now: the witnesses were not checked.",
+        "目前無法讀取備份資料夾 {}：沒有檢查見證點。"},
+    {"This repository holds every witness in the backup folder {}.", "這個儲存庫符合備份資料夾 {} 中的每一個見證點。"},
+    {"unknown time", "時間不明"},
+    {"There is no backup of this repository in {} yet.", "{} 中還沒有這個儲存庫的備份。"},
+    {"This repository holds exactly what the backup of {} holds.", "這個儲存庫與 {} 的備份完全相同。"},
+    {"The backup of {} is newer than this repository: update from the backup before you register, verify or relocate "
+        "here.",
+        "{} 的備份比這個儲存庫新：在這裡註冊、驗證或搬移之前，請先從備份更新。"},
+    {"This repository has recorded more since the backup of {}: back it up.",
+        "這個儲存庫在 {} 的備份之後又有新的紀錄：請備份它。"},
+    {"The backup of {} is newer, and this repository recorded {} verifications since the backup of {}: an update "
+        "takes the backup and joins them after it.",
+        "{0} 的備份比較新，而這個儲存庫在 {2} 的備份之後記錄了 {1} 次驗證：更新時會取用備份，並把這些驗證接在後面。"},
+    {"Both this repository and the backup of {} recorded something since they were last the same: take the backup "
+        "(this repository is put aside), or replace the backup with this repository.",
+        "這個儲存庫和 {} 的備份在上次相同之後都有新的紀錄：請取用備份（這個儲存庫會放到一旁），"
+        "或用這個儲存庫取代備份。"},
+    {"The backup in {} is of another repository.", "{} 中的備份屬於另一個儲存庫。"},
+    {"Never backed up.", "從未備份。"},
+    {"Last backup: {}; nothing recorded since.", "上次備份：{}；之後沒有新的紀錄。"},
+    {"Last backup: {}; {} verifications since.", "上次備份：{}；之後驗證了 {} 次。"},
+    {"backup folder: {}", "備份資料夾：{}"},
+    {"Back up the repository: losing it loses all verification history (repo backup).",
+        "請備份儲存庫：遺失它會失去所有驗證歷程（repo backup）。"},
+    {"Witnesses: none yet in {}.", "見證點：{} 中還沒有。"},
+    {"Witnesses: {} in {}, the latest of {}: this repository holds every one.",
+        "見證點：{1} 中有 {0} 個，最新的是 {2}：這個儲存庫符合每一個。"},
+    {"copied {} witnesses from the backup folder {}", "已從備份資料夾 {1} 複製 {0} 個見證點"},
+    {"the backup folder before, {}, holds {} witnesses, the latest of {}; they are not checked from now on unless "
+        "copied: run the backup with --copy-witnesses to copy them",
+        "之前的備份資料夾 {} 中有 {} 個見證點，最新的是 {}；除非複製過來，否則之後不會再檢查它們："
+        "請加上 --copy-witnesses 執行備份來複製"},
+    {"Backed up the repository into {}: {} manifests, {} verifications.",
+        "已將儲存庫備份到 {}：{} 個清單檔、{} 次驗證。"},
+    {"Witness: {}", "見證點：{}"},
+    {"verification {} of {} on {}, {}: {}", "驗證 {0}（{1}，{2}，{3}）：{4}", Match::FormatOnly},
+    {"unknown computer", "不明的電腦"},
+    {"archive added: {}", "新增的封存：{}"},
+    {"archive retired: {}", "停用的封存：{}"},
+    {"new revision {} of {}, a new archive", "{1} 的新版次 {0}（新的封存）"},
+    {"new revision {} of {}", "{1} 的新版次 {0}"},
+    {"joined after the backup's: verification {} of {}", "接在備份之後：{1} 的驗證 {0}"},
+    {"{} SMART reads made here since the backup are replaced by the backup's",
+        "這台電腦在備份之後讀取的 {} 筆 SMART 會被備份中的取代"},
+    {"Updated the repository from the backup; the repository as it was is kept at {}.",
+        "已從備份更新儲存庫；原本的儲存庫保留在 {}。"},
+    {"joined {} verifications of this repository after the backup's; their hashes in the history chain changed, so "
+        "save their verification reports again: {}",
+        "已把這個儲存庫的 {} 次驗證接在備份之後；它們在歷程鏈中的雜湊已改變，請重新儲存這些驗證報告：{}"},
+    {"copying manifests: {}/{}", "正在複製清單檔：{}/{}"},
+    {"no backup folder is set: name one with `repo backup --to FOLDER`",
+        "尚未設定備份資料夾：請以 `repo backup --to FOLDER` 指定"},
+    {"--copy-witnesses is used only with --to, naming another backup folder",
+        "--copy-witnesses 只能和指定另一個備份資料夾的 --to 一起使用"},
+    {"the backup was made, but the config file could not remember its folder: {}",
+        "備份已完成，但設定檔無法記住它的資料夾：{}", Match::Cause},
+    {"replaced a backup that this repository did not hold: {}", "取代了一份這個儲存庫不符合的備份：{}",
+        Match::Cause},
+    {"the backup folder {} cannot be read: the witnesses were not checked",
+        "無法讀取備份資料夾 {}：沒有檢查見證點"},
+    {"cannot copy the witnesses into the new backup folder: {}", "無法把見證點複製到新的備份資料夾：{}",
+        Match::Cause},
+    {"The witnesses could not be copied: {}", "無法複製見證點：{}", Match::Cause},
+    {"Copied {} witnesses into the new backup folder", "已把 {} 個見證點複製到新的備份資料夾"},
+    {"The backup folder could not be remembered: {}", "無法記住備份資料夾：{}", Match::Cause},
+    {"Verifications in the backup that this repository does not hold: {}", "備份中有、這個儲存庫沒有的驗證：{}"},
+    {"and {} more", "還有 {} 次", Match::FormatOnly},
+    {"{} on {}, {}: {}", "{}（{}，{}）：{}", Match::FormatOnly},
+    {"Archive added: {}", "新增的封存：{}"},
+    {"Archive retired: {}", "停用的封存：{}"},
+    {"no entry differs", "沒有不同的項目"},
+    {"what it changes cannot be listed: {}", "無法列出它變更了什麼：{}", Match::Cause},
+    {"New revision {} of {}, a new archive", "{1} 的新版次 {0}（新的封存）"},
+    {"New revision {} of {}: {}", "{1} 的新版次 {0}：{2}"},
+    {"A new revision is a new baseline: one written to hide a change would make a changed disk pass. Take it only "
+        "where you know where it came from.",
+        "新版次就是新的基準：為了掩蓋改動而寫入的版次，會讓被改過的硬碟驗證通過。只有在您知道它從哪裡來時才取用。"},
+    {"{} verifications of this repository are joined after the backup's; save their verification reports again.",
+        "這個儲存庫的 {} 次驗證會接在備份之後；請重新儲存它們的驗證報告。"},
+    {"{} SMART reads made here since the backup are replaced by the backup's.",
+        "這台電腦在備份之後讀取的 {} 筆 SMART 會被備份中的取代。"},
+    {"The repository as it is now is kept beside it.", "目前的儲存庫會保留在它旁邊。"},
+    {"Wait for the jobs to end, or stop them, before updating from the backup: the update replaces the repository's "
+        "folder.",
+        "請等工作結束或先停止它們，再從備份更新：更新會取代儲存庫的資料夾。"},
+    {"Update from backup", "從備份更新"},
+    {"Not updated: {}", "沒有更新：{}", Match::Cause},
+    {"Nothing to take: this repository holds what the backup holds.", "沒有需要取用的：這個儲存庫已包含備份的內容。"},
+    {"Joined {} verifications of this repository after the backup's; their hashes in the history chain changed, so "
+        "save their verification reports again: {}",
+        "已把這個儲存庫的 {} 次驗證接在備份之後；它們在歷程鏈中的雜湊已改變，請重新儲存這些驗證報告：{}"},
+    {"Updated from the backup", "已從備份更新"},
+    {"Update from backup: stopped", "從備份更新：已停止"},
+    {"Not updated from the backup", "沒有從備份更新"},
+    {"The backup could not be checked: {}", "無法檢查備份：{}", Match::Cause},
+    {"Both this repository and its backup changed since they were last the same: see Update from backup.",
+        "這個儲存庫和它的備份在上次相同之後都有改變：請看「從備份更新」。"},
+    {"The backup is newer than this repository: update from it before you work here.",
+        "備份比這個儲存庫新：在這裡工作之前，請先從備份更新。"},
+    {"Back up the repository: {}", "請備份儲存庫：{}"},
+    {"This repository was never backed up: back it up.", "這個儲存庫從未備份：請備份它。"},
+    {"Back up now", "立即備份"},
+    {"Choose the backup folder: on another device than the repository and the archives, or a network folder",
+        "選擇備份資料夾：與儲存庫和封存不同的裝置，或網路資料夾"},
+    {"The backup folder could not be checked: {}", "無法檢查備份資料夾：{}", Match::Cause},
+    {"This folder cannot hold the backup: {}", "這個資料夾不能存放備份：{}", Match::Cause},
+    {"Copy the witnesses?", "要複製見證點嗎？"},
+    {"The backup folder before, {}, holds {} witnesses, the latest of {}. A witness is checked only where it is: copy "
+        "them into the new folder to keep checking them.",
+        "之前的備份資料夾 {} 中有 {} 個見證點，最新的是 {}。見證點只會在它所在的地方被檢查："
+        "要繼續檢查它們，請複製到新的資料夾。"},
+    {"Don't copy", "不要複製"},
+    {"Copy the witnesses", "複製見證點"},
+    {"Back up the repository", "備份儲存庫"},
+    {"Not backed up: {}", "沒有備份：{}", Match::Cause},
+    {"Replaced a backup that this repository did not hold: {}", "取代了一份這個儲存庫不符合的備份：{}",
+        Match::Cause},
+    {"Repository backed up", "已備份儲存庫"},
+    {"Backup: stopped", "備份：已停止"},
+    {"Not backed up", "沒有備份"},
+    {"The backup differs from this repository", "備份與這個儲存庫不符"},
+    {"Keep the backup", "保留備份"},
+    {"Replace the backup anyway", "仍要取代備份"},
+    {"The backup could not be read: {}", "無法讀取備份：{}", Match::Cause},
+    {"Take the backup", "取用備份"},
+    {"Update and take the new revisions", "更新並取用新版次"},
+    {"The backup is newer than this repository", "備份比這個儲存庫新"},
+    {"Continuing records here what the backup does not hold: the two then differ, and one has to be chosen later.",
+        "繼續的話，這裡會記錄備份中沒有的內容：兩邊就會不同，之後必須選擇其中一邊。"},
+    {"Continue anyway", "仍要繼續"},
+    // The engine's sentences (repository_backup.cpp).
+    {"stopped; nothing was replaced", "已停止；沒有取代任何東西"},
+    {"cannot make {}: {}", "無法建立 {}：{}", Match::Cause},
+    {"cannot copy the database: {}", "無法複製資料庫：{}", Match::Cause},
+    {"cannot copy repository.json: {}", "無法複製 repository.json：{}", Match::Cause},
+    {"cannot read the copy of the database: {}", "無法讀取資料庫的副本：{}", Match::Cause},
+    {"cannot copy the manifest of revision {} of {}: {}", "無法複製 {1} 版次 {0} 的清單檔：{2}", Match::Cause},
+    {"the manifest of revision {} of {} does not have the bytes recorded for it (R-14); nothing was replaced",
+        "{1} 版次 {0} 的清單檔與記錄的位元組不符（R-14）；沒有取代任何東西"},
+    {"cannot copy {}: {}", "無法複製 {}：{}", Match::Cause},
+    {"the copy of the database is not sound; nothing was replaced", "資料庫的副本不完整；沒有取代任何東西"},
+    {"cannot check the database of {}: {}", "無法檢查 {} 的資料庫：{}", Match::Cause},
+    {"the database of {} is damaged (SQLite's integrity check fails); nothing was replaced",
+        "{} 的資料庫已損壞（SQLite 的完整性檢查失敗）；沒有取代任何東西"},
+    {"cannot check the history chain of {}: {}", "無法檢查 {} 的歷程鏈：{}", Match::Cause},
+    {"the history chain of {} is broken at run {}; nothing was replaced",
+        "{} 的歷程鏈在執行 {} 處斷裂；沒有取代任何東西"},
+    {"the backup of {} is of another repository ({})", "{} 的備份屬於另一個儲存庫（{}）"},
+    {"this repository holds fewer verifications ({}) than the backup of {} recorded ({}): it may be an older copy, "
+        "or one restored from an older backup, or its history was lost",
+        "這個儲存庫的驗證（{0} 次）比 {1} 的備份記錄的（{2} 次）少：它可能是較舊的副本、從較舊的備份還原的，"
+        "或它的歷程已遺失"},
+    {"run {}, which the backup of {} recorded, is not held as it was then",
+        "{1} 的備份記錄的執行 {0}，現在已和當時不同"},
+    {"the items of the verifications that the backup of {} recorded are not held as they were then",
+        "{} 的備份記錄的驗證項目，現在已和當時不同"},
+    {"revision {}, which the backup of {} recorded, is missing", "{1} 的備份記錄的版次 {0} 已不見"},
+    {"revision {} is not held as the backup of {} recorded it", "版次 {0} 和 {1} 的備份記錄的不同"},
+    {"{} is no witness", "{} 不是見證點"},
+    {"the backup folder must be a whole path, such as \\\\nas\\backup", "備份資料夾必須是完整路徑，例如 \\\\nas\\backup"},
+    {"the backup folder lies inside the repository {}", "備份資料夾位在儲存庫 {} 裡面"},
+    {"cannot tell which device holds the backup folder: {}", "無法判斷備份資料夾位在哪個裝置上：{}", Match::Cause},
+    {"the backup folder is on the physical device that holds the repository: one failure would take both; choose a "
+        "folder on another device or a network folder",
+        "備份資料夾和儲存庫在同一個實體裝置上：一次故障會讓兩份一起遺失；請選擇另一個裝置上的資料夾或網路資料夾"},
+    {"the backup folder is on a physical device that holds registered archives ({}): a backup never goes onto an "
+        "archive's disk",
+        "備份資料夾所在的實體裝置上有已註冊的封存（{}）：備份絕不會放到封存的硬碟上"},
+    {"cannot open the repository's database: {}", "無法開啟儲存庫的資料庫：{}", Match::Cause},
+    {"cannot read the unfinished operations: {}", "無法讀取未完成的作業：{}", Match::Cause},
+    {"an operation is unfinished; finish it, or abandon it, before backing up: its saved progress belongs to this "
+        "computer",
+        "有未完成的作業；請先完成或放棄它再備份：它保存的進度屬於這台電腦"},
+    {"an unfinished registration of {}", "{} 未完成的註冊"},
+    {"an unfinished relocation of {}", "{} 未完成的搬移"},
+    {"an unfinished verification (run {})", "未完成的驗證（執行 {}）"},
+    {"cannot compare with the witness {}: {}", "無法與見證點 {} 比對：{}", Match::Cause},
+    {"the backup in {} is of another repository", "{} 中的備份屬於另一個儲存庫"},
+    {"the backup's database in {} cannot be read: {}", "無法讀取 {} 中備份的資料庫：{}", Match::Cause},
+    {"cannot compare with the backup: {}", "無法與備份比對：{}", Match::Cause},
+    {"this repository does not hold what the backup in {} holds, so nothing was replaced: it may be another "
+        "repository, an older copy of this one, or its records were changed; look, and replace it only where you are "
+        "sure (`repo backup --replace`)",
+        "這個儲存庫與 {} 中的備份不符，所以沒有取代任何東西：它可能是另一個儲存庫、這個儲存庫較舊的副本，"
+        "或它的紀錄被改過；請先查看，確定後才取代（`repo backup --replace`）"},
+    {"cannot replace the backup in {}: {}", "無法取代 {} 中的備份：{}", Match::Cause},
+    {"cannot name the new backup {}: {}", "無法命名新的備份 {}：{}", Match::Cause},
+    {"the backup was made, but the config file could not be copied: {}", "備份已完成，但無法複製設定檔：{}",
+        Match::Cause},
+    {"the backup was made, but its witness could not be written: {}", "備份已完成，但無法寫入它的見證點：{}",
+        Match::Cause},
+    {"the backup was made, but the repository could not record it: {}", "備份已完成，但儲存庫無法記錄它：{}",
+        Match::Cause},
+    {"cannot read the repository's records: {}", "無法讀取儲存庫的紀錄：{}", Match::Cause},
+    {"cannot read the backup's database: {}", "無法讀取備份的資料庫：{}", Match::Cause},
+    {"cannot read the verifications: {}", "無法讀取驗證紀錄：{}", Match::Cause},
+    {"cannot read the archives: {}", "無法讀取封存：{}", Match::Cause},
+    {"an operation is unfinished; finish it, or abandon it, before updating from the backup: its saved progress "
+        "belongs to this computer",
+        "有未完成的作業；請先完成或放棄它再從備份更新：它保存的進度屬於這台電腦"},
+    {"there is no backup of this repository in {}", "{} 中沒有這個儲存庫的備份"},
+    {"both this repository and the backup recorded something since they were last the same; nothing is joined: take "
+        "the backup (`repo update --take-backup`, which puts this repository aside), or keep this repository and "
+        "replace the backup with it (`repo backup --replace`)",
+        "這個儲存庫和備份在上次相同之後都有新的紀錄；不會合併：請取用備份（`repo update --take-backup`，"
+        "這個儲存庫會放到一旁），或保留這個儲存庫並用它取代備份（`repo backup --replace`）"},
+    {"cannot compare the backup with this repository: {}", "無法比對備份與這個儲存庫：{}", Match::Cause},
+    {"the backup does not hold what this repository holds: {}; take the backup only where you are sure (`repo "
+        "update --take-backup`)",
+        "備份沒有包含這個儲存庫的內容：{}；確定後才取用備份（`repo update --take-backup`）"},
+    {"the backup adds revisions; nothing was taken: a revision written to hide a change would make a changed disk "
+        "pass, so take them only where you know where they came from (`repo update --newer-revision`)",
+        "備份帶有新的版次；沒有取用任何東西：為了掩蓋改動而寫入的版次會讓被改過的硬碟驗證通過，"
+        "所以只有在您知道它們從哪裡來時才取用（`repo update --newer-revision`）"},
+    {"cannot open the copy of the backup: {}", "無法開啟備份的副本：{}", Match::Cause},
+    {"cannot join this repository's verifications after the backup's: {}", "無法把這個儲存庫的驗證接在備份之後：{}",
+        Match::Cause},
+    {"cannot record the update: {}", "無法記錄這次更新：{}", Match::Cause},
+    {"cannot put the repository aside as {}: {} (close every other window and command that uses it, and update "
+        "again)",
+        "無法把儲存庫改名為 {} 放到一旁：{}（請關閉其他使用它的視窗和命令後再更新一次）"},
+    {"cannot put the backup in place of the repository: {}", "無法用備份取代儲存庫：{}", Match::Cause},
     {"Wrote {} for {} revision {}. Check it from the archive root with: sha256sum -c <file>",
         "已寫入 {}，對應 {} 版次 {}。請在封存根目錄執行以下指令檢查：sha256sum -c <file>"},
     {"{}: no hash (unreadable at registration)", "{}：沒有雜湊（註冊時無法讀取）"},

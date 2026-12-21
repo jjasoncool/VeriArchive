@@ -9,6 +9,8 @@
 // none.
 #include "gui/gui_app.h"
 
+#include "common/utf8.h"
+
 #include "gui/run_result.h"
 #include "platform/file_system.h"
 
@@ -166,6 +168,36 @@ void show_chain(GuiState& state)
     }
     gtk_box_append(GTK_BOX(line), words);
     gtk_box_append(GTK_BOX(page.chain), line);
+    // Decision 0059, point 5: the witnesses in the backup folder, as the
+    // check that the chain's check starts found them.
+    const auto& backup = state.backup_check;
+    if (!backup.folder) {
+        return;
+    }
+    const auto& text = state.text;
+    std::string said;
+    bool held = true;
+    if (backup.reading) {
+        said = text("Checking the witnesses in the backup folder...");
+    } else if (!backup.done) {
+        return;
+    } else if (!backup.reached) {
+        said = text.format("The backup folder {} cannot be read now: the witnesses were not checked.",
+            path_to_utf8(*backup.folder));
+    } else if (!backup.differences.empty()) {
+        held = false;
+        for (const auto& difference : backup.differences) {
+            said += (said.empty() ? "" : "\n") + text(difference);
+        }
+    } else {
+        said = text.format("This repository holds every witness in the backup folder {}.", path_to_utf8(*backup.folder));
+    }
+    GtkWidget* witnesses = make_line_box(held ? "va-success" : "va-error",
+        held ? "object-select-symbolic" : "dialog-warning-symbolic", held ? "success" : "error");
+    GtkWidget* witness_words = make_words(said, nullptr, true);
+    gtk_widget_set_hexpand(witness_words, TRUE);
+    gtk_box_append(GTK_BOX(witnesses), witness_words);
+    gtk_box_append(GTK_BOX(page.chain), witnesses);
 }
 
 void check_chain(GuiState& state)
@@ -178,6 +210,8 @@ void check_chain(GuiState& state)
     auto store = ArchiveStore::open_read_only(state.session->context.repo);
     state.history_check = store ? store->check_history(state.session->context.repository_uuid)
                                 : std::expected<HistoryCheck, IoError>(std::unexpected(store.error()));
+    // The witnesses are read off the window's thread; the line says so until then.
+    check_backup(state);
     show_chain(state);
 }
 
@@ -351,6 +385,11 @@ GtkWidget* build_history_page(GuiState& state)
     page.navigation = adw_navigation_view_new();
     adw_navigation_view_add(ADW_NAVIGATION_VIEW(page.navigation), ADW_NAVIGATION_PAGE(page.root));
     return page.navigation;
+}
+
+void show_history_chain(GuiState& state)
+{
+    show_chain(state);
 }
 
 } // namespace va::gui

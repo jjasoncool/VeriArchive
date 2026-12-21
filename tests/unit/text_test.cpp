@@ -1263,6 +1263,29 @@ void translation_tests()
           "儲存庫，可以同時更改這些封存和它們的紀錄；請把儲存庫放在另一個裝置上");
     CHECK(chinese("usage: import <file.vam> [--force-rollback] [--newer-revision]") ==
           "用法：import <file.vam> [--force-rollback] [--newer-revision]");
+    // Decisions 0059 and 0060: the backup's sentences, as the engine and the views say them (sample paths).
+    CHECK(chinese("error: the backup folder is on the physical device that holds the repository: one failure would "
+                  "take both; choose a folder on another device or a network folder") ==
+          "錯誤：備份資料夾和儲存庫在同一個實體裝置上：一次故障會讓兩份一起遺失；請選擇另一個裝置上的資料夾或網路資料夾");
+    CHECK(chinese("error: the backup adds revisions; nothing was taken: a revision written to hide a change would make "
+                  "a changed disk pass, so take them only where you know where they came from (`repo update "
+                  "--newer-revision`)") ==
+          "錯誤：備份帶有新的版次；沒有取用任何東西：為了掩蓋改動而寫入的版次會讓被改過的硬碟驗證通過，"
+          "所以只有在您知道它們從哪裡來時才取用（`repo update --newer-revision`）");
+    CHECK(chinese("warning: this repository holds fewer verifications (4) than the backup of 2026-12-18T08:16:54Z "
+                  "recorded (5): it may be an older copy, or one restored from an older backup, or its history was "
+                  "lost") ==
+          "警告：這個儲存庫的驗證（4 次）比 2026-12-18T08:16:54Z 的備份記錄的（5 次）少：它可能是較舊的副本、"
+          "從較舊的備份還原的，或它的歷程已遺失");
+    CHECK(chinese.format("Last backup: {}; {} verifications since.", "2026-12-18 13:00:00（UTC+8）", 3) ==
+          "上次備份：2026-12-18 13:00:00（UTC+8）；之後驗證了 3 次。");
+    CHECK(chinese.format("The backup of {} is newer, and this repository recorded {} verifications since the backup "
+                         "of {}: an update takes the backup and joins them after it.",
+              "B", 2, "A") == "B 的備份比較新，而這個儲存庫在 A 的備份之後記錄了 2 次驗證：更新時會取用備份，並把這些驗證接在後面。");
+    CHECK(chinese("error: cannot put the repository aside as K:/SAMPLE/data.before-update-20261218T050000Z: Permission "
+                  "denied (close every other window and command that uses it, and update again)") ==
+          "錯誤：無法把儲存庫改名為 K:/SAMPLE/data.before-update-20261218T050000Z 放到一旁：Permission denied"
+          "（請關閉其他使用它的視窗和命令後再更新一次）");
     CHECK(chinese.format("repo_selected_by: {}", chinese("first-run:exe-dir")) ==
           "儲存庫選定方式：第一次使用（程式所在資料夾）");
     CHECK(chinese("error: Trusted keys must be an array") == "錯誤：設定檔中的 trusted_keys 必須是 JSON 陣列");

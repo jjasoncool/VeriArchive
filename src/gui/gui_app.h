@@ -13,6 +13,7 @@
 #include "app/unfinished_operations.h"
 #include "app/session.h"
 #include "core/engine/archive_status.h"
+#include "core/engine/repository_backup.h"
 #include "core/interfaces.h"
 #include "gui/archive_rows.h"
 #include "gui/device_changes.h"
@@ -283,6 +284,20 @@ struct GuiState {
     std::optional<Uuid> history_filter;
     std::optional<std::expected<HistoryCheck, IoError>> history_check;
 
+    // Decisions 0059 and 0060: what the latest check of the backup folder
+    // found (as the window started, after a backup or an update, or on
+    // request), read off the window's thread; Settings, Archives and the
+    // question before new work show it.
+    struct BackupCheck {
+        bool done = false;                          // a check came back
+        bool reading = false;                       // one is in flight
+        std::optional<std::filesystem::path> folder;
+        bool reached = false;                       // the backup folder could be read
+        std::optional<BackupStanding> standing;
+        std::vector<std::string> differences;       // witnesses the repository does not hold
+        Report failure;                             // why it could not be told
+    } backup_check;
+
     // Decision 0048: the folder that Save report... of a result page last
     // saved a verification report into in this window, where its dialog
     // opens next (else the Documents folder); the reports being made and
@@ -397,6 +412,7 @@ struct GuiState {
                                                // verification that adds chunk hashes (decision 0033) runs,
                                                // or of retiring an archive (decision 0046)
         GtkWidget* views = nullptr;            // GtkStack: "archives" (the split view), or "empty"
+        GtkWidget* backup_banner = nullptr;    // AdwBanner: back up, or update from the backup (decisions 0059, 0060)
         GtkWidget* empty = nullptr;            // AdwStatusPage: no archives yet, or no repository
         GtkWidget* empty_button = nullptr;     // what it leads to: Register Archive, or Settings
         GtkWidget* split = nullptr;            // AdwNavigationSplitView: the list beside the details
@@ -663,6 +679,7 @@ struct GuiState {
     // rows that refresh_settings put into them.
     struct {
         GtkWidget* repository = nullptr;   // RepositoryRoot and how it was chosen, or why none is open
+        GtkWidget* backup = nullptr;       // the backup folder, the last backup, where the repository stands
         GtkWidget* language = nullptr;     // AdwComboRow: English, 繁體中文
         GtkWidget* policy = nullptr;       // overdue limits, strict metadata, trusted keys
         GtkWidget* about = nullptr;        // the program's version, what it detects, the notice
@@ -674,6 +691,29 @@ struct GuiState {
 // Archives and History are each an AdwNavigationView (their `navigation`)
 // whose first page is the page itself, over which a result page opens.
 GtkWidget* build_archives_page(GuiState& state);
+
+// Decisions 0059 and 0060 (backup_actions.cpp). Reads the backup folder off
+// the window's thread: where the repository stands against its backup, and
+// whether it holds every witness; then shows it in Settings and Archives.
+void check_backup(GuiState& state);
+// Fills Settings' Backup group (settings_page.cpp calls it with its `add`).
+void fill_backup_group(GuiState& state, const std::function<void(GtkWidget*)>& add);
+// Archives' banner: the backup is newer, or a backup is due; hidden otherwise.
+GtkWidget* make_backup_banner(GuiState& state);
+void show_backup_banner(GuiState& state);
+// Choose... of the backup folder, Back up now (`replace`: the second button
+// after a backup that differs), and Update from backup (reads what it would
+// take, asks, then updates as a job).
+void choose_backup_folder(GuiState& state);
+void start_backup(GuiState& state, bool replace);
+void start_update_from_backup(GuiState& state);
+// Before a registration, a verification or a relocation: where the backup is
+// newer (or both changed) by the latest check, asks first (Update from
+// backup, Continue anyway, Cancel); otherwise goes on at once.
+void before_new_records(GuiState& state, std::function<void(GuiState&)> go_on);
+// History's result of the chain's check, with the witnesses as the latest
+// check of the backup folder found them (history_page.cpp).
+void show_history_chain(GuiState& state);
 GtkWidget* build_devices_page(GuiState& state);
 GtkWidget* build_history_page(GuiState& state);
 GtkWidget* build_settings_page(GuiState& state);

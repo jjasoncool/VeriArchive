@@ -47,6 +47,7 @@ int main()
     sha256sums_tests();
     rebuild_index_tests();
     transfer_tests();
+    repository_backup_tests();
     relocate_tests();
     read_speed_tests();
     text_tests();

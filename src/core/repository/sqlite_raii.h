@@ -74,8 +74,13 @@ public:
     // (SQLITE_BUSY). The copy's own commit syncs it to stable storage before
     // this returns (synchronous=FULL), which VACUUM INTO would not do. The
     // error's message is SQLite's own ("unable to open database file",
-    // "database or disk is full").
-    std::expected<void, IoError> copy_to(const std::filesystem::path& destination) const;
+    // "database or disk is full"). `journal_mode`, where given ("delete",
+    // "wal"), is set on the copy before it is closed: the backup API copies
+    // the source's mode with its pages, and WAL needs a local file system
+    // (decision 0059: a backup on a network folder is in "delete" mode, and a
+    // repository updated from it is in WAL mode again, R-91).
+    std::expected<void, IoError> copy_to(
+        const std::filesystem::path& destination, std::string_view journal_mode = {}) const;
 
 private:
     explicit SqliteDatabase(sqlite3* database) noexcept;

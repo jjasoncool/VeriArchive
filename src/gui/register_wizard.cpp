@@ -835,7 +835,7 @@ void push_confirm(GuiState& state);
 
 // Starts the registration, with `device_read` where the device's own serial
 // was read for it.
-void start_registration(GuiState& state, std::optional<DeviceIdentityRead> device_read)
+void start_registration_now(GuiState& state, std::optional<DeviceIdentityRead> device_read)
 {
     auto& wizard = state.register_wizard;
     if (!wizard.source) {
@@ -850,6 +850,13 @@ void start_registration(GuiState& state, std::optional<DeviceIdentityRead> devic
     GtkWidget* closing = std::exchange(state.register_wizard, {}).dialog;
     adw_dialog_close(ADW_DIALOG(closing));
     run_registration(state, std::move(request), std::nullopt);
+}
+
+// Decision 0060: where the backup is newer than the repository, asks first.
+void start_registration(GuiState& state, std::optional<DeviceIdentityRead> device_read)
+{
+    auto read = std::make_shared<std::optional<DeviceIdentityRead>>(std::move(device_read));
+    before_new_records(state, [read](GuiState& state) { start_registration_now(state, std::move(*read)); });
 }
 
 void start_from_wizard(GuiState& state)

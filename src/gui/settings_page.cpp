@@ -9,8 +9,11 @@
 #include "gui/gui_app.h"
 
 #include "app/archive_roots.h"
+#include "app/backup.h"
+#include "common/time.h"
 #include "common/utf8.h"
 
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <string>
@@ -152,6 +155,7 @@ void refresh_settings(GuiState& state)
         adw_action_row_add_suffix(ADW_ACTION_ROW(first_use), button);
         add(state, page.repository, first_use);
         gtk_widget_set_visible(page.policy, FALSE);
+        gtk_widget_set_visible(page.backup, FALSE);
     } else {
         adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(page.repository), nullptr);
         const auto& context = state.session->context;
@@ -185,9 +189,9 @@ void refresh_settings(GuiState& state)
             add(state, page.repository,
                 sentence_row(text.format("Note: {}", text(note)), "dialog-information-symbolic", "accent"));
         }
-        add(state, page.repository,
-            hint(text("Back up RepositoryRoot. Losing it loses all verification history; "
-                      "manifests can be recovered only from media copies, if they were written.")));
+        // Decisions 0059 and 0060.
+        fill_backup_group(state, [&](GtkWidget* widget) { add(state, page.backup, widget); });
+        gtk_widget_set_visible(page.backup, TRUE);
 
         const auto& policy = context.config.policy;
         // A day in the singular, the days in the plural; as the config file
@@ -252,6 +256,87 @@ void refresh_settings(GuiState& state)
     }
 }
 
+void fill_backup_group(GuiState& state, const std::function<void(GtkWidget*)>& add)
+{
+    const auto& text = state.text;
+    if (!state.session) {
+        return;
+    }
+    const auto& context = state.session->context;
+    const auto folder = app::backup_folder(context);
+    GtkWidget* folder_row = value_row(text("Backup folder"),
+        folder ? path_to_utf8(*folder)
+               : text("Not chosen yet: a folder on another device than the repository and the archives, or a "
+                      "network folder."));
+    GtkWidget* choose = gtk_button_new_with_label(text("Choose...").c_str());
+    gtk_widget_set_valign(choose, GTK_ALIGN_CENTER);
+    g_signal_connect(choose, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
+        auto& state = *static_cast<GuiState*>(data);
+        guarded([&] { choose_backup_folder(state); }, [&](const Report& report) { show_message(state, report); });
+    }), &state);
+    adw_action_row_add_suffix(ADW_ACTION_ROW(folder_row), choose);
+    add(folder_row);
+
+    if (auto store = ArchiveStore::open_read_only(context.repo)) {
+        const auto last = app::last_backup(*store, current_timestamp());
+        add(sentence_row(app::last_backup_line(text, last), last.due ? "dialog-warning-symbolic" : "document-save-symbolic",
+            last.due ? "warning" : nullptr));
+    }
+    const auto& check = state.backup_check;
+    if (folder && check.reading) {
+        add(sentence_row(text("Checking the backup folder..."), "content-loading-symbolic"));
+    } else if (folder && check.done) {
+        if (!check.reached) {
+            add(sentence_row(text.format("The backup folder {} cannot be read now: the backup and its witnesses were "
+                                         "not checked.",
+                                 path_to_utf8(*folder)),
+                "dialog-information-symbolic", "accent"));
+        } else if (check.failure) {
+            add(sentence_row(check.failure(text), "dialog-warning-symbolic", "warning"));
+        } else if (check.standing) {
+            const auto standing = check.standing->standing;
+            const bool ahead = standing == Standing::BackupNewer || standing == Standing::VerificationsSince ||
+                               standing == Standing::BothChanged || standing == Standing::OtherRepository;
+            add(sentence_row(app::standing_message(text, *check.standing, *folder),
+                ahead ? "dialog-warning-symbolic" : "emblem-ok-symbolic", ahead ? "warning" : "success"));
+        }
+        for (const auto& difference : check.differences) {
+            add(sentence_row(text.format("Warning: {}", text(difference)), "dialog-warning-symbolic", "warning"));
+        }
+    }
+
+    // One button to a row, each with what it does: the sentences keep their
+    // width in either language.
+    GtkWidget* back_up_row = adw_action_row_new();
+    set_plain_title(back_up_row, text("Back up the repository into the backup folder."));
+    GtkWidget* update_row = adw_action_row_new();
+    set_plain_title(update_row, text("Take what another computer backed up there."));
+    GtkWidget* update = gtk_button_new_with_label(text("Update from backup").c_str());
+    gtk_widget_set_valign(update, GTK_ALIGN_CENTER);
+    const bool offered = check.standing && (check.standing->standing == Standing::BackupNewer ||
+                                               check.standing->standing == Standing::VerificationsSince ||
+                                               check.standing->standing == Standing::BothChanged);
+    gtk_widget_set_sensitive(update, offered);
+    g_signal_connect(update, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
+        auto& state = *static_cast<GuiState*>(data);
+        guarded([&] { start_update_from_backup(state); }, [&](const Report& report) { show_message(state, report); });
+    }), &state);
+    GtkWidget* back_up = gtk_button_new_with_label(text("Back up now").c_str());
+    gtk_widget_add_css_class(back_up, "suggested-action");
+    gtk_widget_set_valign(back_up, GTK_ALIGN_CENTER);
+    g_signal_connect(back_up, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
+        auto& state = *static_cast<GuiState*>(data);
+        guarded([&] { start_backup(state, false); }, [&](const Report& report) { show_message(state, report); });
+    }), &state);
+    adw_action_row_add_suffix(ADW_ACTION_ROW(back_up_row), back_up);
+    adw_action_row_add_suffix(ADW_ACTION_ROW(update_row), update);
+    add(back_up_row);
+    add(update_row);
+    add(hint(text("A backup never goes onto an archive's disk, nor onto the disk that holds the repository. Each "
+                  "backup leaves a witness in the backup folder, which tells an older or another copy of the "
+                  "repository.")));
+}
+
 void show_language_in_use(GuiState& state)
 {
     if (state.settings_page.language) {
@@ -286,6 +371,7 @@ GtkWidget* build_settings_page(GuiState& state)
         return group;
     };
     page.repository = group("Repository");
+    page.backup = group("Backup");
     GtkWidget* interface = group("Interface");
     page.policy = group("Verification policy");
     page.about = group("About");

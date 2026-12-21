@@ -2,6 +2,7 @@
 
 #include "common/canonical_json.h"
 #include "common/time.h"
+#include "common/utf8.h"
 #include "core/hash/hashers.h"
 #include "core/identity/volume_json.h"
 #include "core/manifest/manifest.h"
@@ -2037,6 +2038,291 @@ std::expected<std::vector<SmartRead>, IoError> ArchiveStore::smart_reads()
         read.detail = statement->text(12);
         reads.push_back(std::move(read));
     }
+}
+
+
+namespace {
+
+// A witness's hash takes each record as a line: canonical JSON (§B4.2) of its
+// columns in a fixed order, then '\n'.
+void hash_line(Blake3Hasher& hasher, std::string_view line)
+{
+    hasher.update(std::as_bytes(std::span(line.data(), line.size())));
+    static constexpr char newline = '\n';
+    hasher.update(std::as_bytes(std::span(&newline, 1)));
+}
+
+// The row's text columns, named, as one canonical JSON line; a NULL column
+// is written as "".
+std::string row_line(const SqliteStatement& row, std::initializer_list<std::string_view> names)
+{
+    canonical_json::ObjectWriter object;
+    int column = 0;
+    for (const auto name : names) {
+        object.add_string(name, row.is_null(column) ? std::string() : row.text(column));
+        ++column;
+    }
+    return object.str();
+}
+
+bool recorded_setting(std::string_view key)
+{
+    for (const auto prefix : unfinished_setting_prefixes) {
+        if (key.starts_with(prefix)) {
+            return false;
+        }
+    }
+    return !key.starts_with(backup_setting_prefix);
+}
+
+// Hashes every row of `sql` as row_line names them, unless `skip` says so.
+std::expected<void, IoError> hash_rows(const SqliteDatabase& database, Blake3Hasher& hasher, std::string_view sql,
+    std::initializer_list<std::string_view> names,
+    const std::function<bool(const SqliteStatement&)>& skip = {})
+{
+    auto statement = database.prepare(sql);
+    if (!statement) {
+        return std::unexpected(statement.error());
+    }
+    for (;;) {
+        const auto row = statement->step();
+        if (!row) {
+            return std::unexpected(row.error());
+        }
+        if (!*row) {
+            return {};
+        }
+        if (!skip || !skip(*statement)) {
+            hash_line(hasher, row_line(*statement, names));
+        }
+    }
+}
+
+} // namespace
+
+std::expected<RecordsDigest, IoError> ArchiveStore::records_digest(
+    std::optional<std::uint64_t> runs, std::optional<std::uint64_t> evidence)
+{
+    RecordsDigest digest;
+    // The verifications in the chain's order (R-90), as far as `runs`; those
+    // after are left out with their items.
+    std::vector<std::string> included;
+    {
+        auto statement = database_.prepare("SELECT run_id, row_hash FROM verify_runs ORDER BY rowid");
+        if (!statement) {
+            return std::unexpected(statement.error());
+        }
+        for (;;) {
+            const auto row = statement->step();
+            if (!row) {
+                return std::unexpected(row.error());
+            }
+            if (!*row || (runs && included.size() >= *runs)) {
+                break;
+            }
+            included.push_back(statement->text(0));
+            digest.last_row_hash = statement->text(1);
+        }
+    }
+    digest.runs = included.size();
+
+    Blake3Hasher items;
+    {
+        auto statement = database_.prepare("SELECT run_id, path, raw_hex, stream, status, detail FROM verify_items "
+                                           "WHERE run_id = ? ORDER BY path, raw_hex, stream");
+        if (!statement) {
+            return std::unexpected(statement.error());
+        }
+        for (const auto& run_id : included) {
+            statement->reset();
+            statement->bind(1, run_id);
+            for (;;) {
+                const auto row = statement->step();
+                if (!row) {
+                    return std::unexpected(row.error());
+                }
+                if (!*row) {
+                    break;
+                }
+                hash_line(items, row_line(*statement, {"run_id", "path", "raw_hex", "stream", "status", "detail"}));
+            }
+        }
+    }
+    digest.items_blake3 = items.finish_hex();
+
+    Blake3Hasher records;
+    const auto section = [&](std::string_view name) { hash_line(records, name); };
+    section("archives");
+    if (auto hashed = hash_rows(database_, records,
+            "SELECT archive_uuid, label, created, current_revision, status, root_subpath, notes FROM archives "
+            "ORDER BY archive_uuid",
+            {"archive_uuid", "label", "created", "current_revision", "status", "root_subpath", "notes"});
+        !hashed) {
+        return std::unexpected(hashed.error());
+    }
+    section("revisions");
+    {
+        auto statement = database_.prepare(
+            "SELECT archive_uuid, revision, manifest_relpath, header_blake3, body_blake3, merkle_root, created, "
+            "imported_from FROM archive_revisions ORDER BY archive_uuid, revision");
+        if (!statement) {
+            return std::unexpected(statement.error());
+        }
+        for (;;) {
+            const auto row = statement->step();
+            if (!row) {
+                return std::unexpected(row.error());
+            }
+            if (!*row) {
+                break;
+            }
+            hash_line(records, row_line(*statement, {"archive_uuid", "revision", "manifest_relpath", "header_blake3",
+                                                         "body_blake3", "merkle_root", "created", "imported_from"}));
+            digest.manifests.push_back({statement->text(0), static_cast<std::uint32_t>(statement->integer(1)),
+                statement->text(3), statement->text(4)});
+        }
+    }
+    section("runs");
+    hash_line(records, std::to_string(digest.runs) + " " + digest.last_row_hash);
+    section("items");
+    hash_line(records, digest.items_blake3);
+    section("evidence");
+    {
+        auto statement = database_.prepare(
+            "SELECT archive_uuid, run_id, seen_at, volume_json, match_result, operator_note, disk_fingerprint "
+            "FROM media_evidence ORDER BY id");
+        if (!statement) {
+            return std::unexpected(statement.error());
+        }
+        for (;;) {
+            const auto row = statement->step();
+            if (!row) {
+                return std::unexpected(row.error());
+            }
+            if (!*row || (evidence && digest.evidence >= *evidence)) {
+                break;
+            }
+            ++digest.evidence;
+            hash_line(records, row_line(*statement, {"archive_uuid", "run_id", "seen_at", "volume_json",
+                                                         "match_result", "operator_note", "disk_fingerprint"}));
+        }
+    }
+    hash_line(records, std::to_string(digest.evidence));
+    section("settings");
+    if (auto hashed = hash_rows(database_, records, "SELECT key, value FROM settings ORDER BY key", {"key", "value"},
+            [](const SqliteStatement& row) { return !recorded_setting(row.text(0)); });
+        !hashed) {
+        return std::unexpected(hashed.error());
+    }
+    section("trusted_keys");
+    if (auto hashed = hash_rows(database_, records,
+            "SELECT key_id, pubkey_hex, added, note FROM trusted_keys ORDER BY key_id",
+            {"key_id", "pubkey_hex", "added", "note"});
+        !hashed) {
+        return std::unexpected(hashed.error());
+    }
+    section("history_checkpoints");
+    if (auto hashed = hash_rows(database_, records,
+            "SELECT created, last_row_hash, run_count, key_id, sig FROM history_checkpoints ORDER BY id",
+            {"created", "last_row_hash", "run_count", "key_id", "sig"});
+        !hashed) {
+        return std::unexpected(hashed.error());
+    }
+    digest.records_blake3 = records.finish_hex();
+    return digest;
+}
+
+std::expected<bool, IoError> ArchiveStore::intact()
+{
+    auto statement = database_.prepare("PRAGMA integrity_check(1)");
+    if (!statement) {
+        return std::unexpected(statement.error());
+    }
+    const auto row = statement->step();
+    if (!row) {
+        return std::unexpected(row.error());
+    }
+    return *row && statement->text(0) == "ok";
+}
+
+std::expected<void, IoError> ArchiveStore::copy_database_to(
+    const std::filesystem::path& destination, std::string_view journal_mode) const
+{
+    return database_.copy_to(destination, journal_mode);
+}
+
+std::expected<std::vector<VerifyRunRecord>, IoError> ArchiveStore::append_runs_from(const std::filesystem::path& other,
+    const std::vector<std::string>& run_ids, std::uint64_t evidence_after, const std::string& repository_uuid)
+{
+    // ATTACH is refused inside a transaction: attached first, detached last.
+    auto attach = database_.prepare("ATTACH DATABASE ? AS other");
+    if (!attach) {
+        return std::unexpected(attach.error());
+    }
+    attach->bind(1, path_to_utf8(other));
+    if (auto attached = attach->run(); !attached) {
+        return std::unexpected(attached.error());
+    }
+    std::vector<VerifyRunRecord> appended;
+    const auto joined = write_transaction([&]() -> std::expected<void, IoError> {
+        auto run = database_.prepare(std::string("SELECT ") + run_columns + " FROM other.verify_runs WHERE run_id = ?");
+        auto items = database_.prepare("INSERT INTO main.verify_items(run_id, path, raw_hex, stream, status, detail) "
+                                       "SELECT run_id, path, raw_hex, stream, status, detail FROM other.verify_items "
+                                       "WHERE run_id = ?");
+        if (!run || !items) {
+            return std::unexpected(!run ? run.error() : items.error());
+        }
+        for (const auto& run_id : run_ids) {
+            run->reset();
+            run->bind(1, run_id);
+            const auto row = run->step();
+            if (!row) {
+                return std::unexpected(row.error());
+            }
+            if (!*row) {
+                return std::unexpected(IoError{IoErrorKind::Other, 0, "no run " + run_id + " in " + path_to_utf8(other)});
+            }
+            auto recorded = append_verify_run(read_run(*run), repository_uuid);
+            if (!recorded) {
+                return std::unexpected(recorded.error());
+            }
+            appended.push_back(std::move(*recorded));
+            items->reset();
+            items->bind(1, run_id);
+            if (auto copied = items->run(); !copied) {
+                return copied;
+            }
+        }
+        auto evidence = database_.prepare(
+            "INSERT INTO main.media_evidence(archive_uuid, run_id, seen_at, volume_json, match_result, operator_note, "
+            "disk_fingerprint) SELECT archive_uuid, run_id, seen_at, volume_json, match_result, operator_note, "
+            "disk_fingerprint FROM other.media_evidence ORDER BY id LIMIT -1 OFFSET ?");
+        if (!evidence) {
+            return std::unexpected(evidence.error());
+        }
+        evidence->bind(1, as_int(evidence_after));
+        return evidence->run();
+    });
+    (void)database_.execute("DETACH DATABASE other");
+    if (!joined) {
+        return std::unexpected(joined.error());
+    }
+    return appended;
+}
+
+std::expected<std::vector<std::string>, IoError> ArchiveStore::unfinished_operation_keys()
+{
+    std::vector<std::string> keys;
+    for (const auto prefix : unfinished_setting_prefixes) {
+        const auto found = settings_with_prefix(std::string(prefix));
+        if (!found) {
+            return std::unexpected(found.error());
+        }
+        for (const auto& [key, value] : *found) {
+            keys.push_back(key);
+        }
+    }
+    return keys;
 }
 
 } // namespace va

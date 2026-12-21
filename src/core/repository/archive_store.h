@@ -12,6 +12,7 @@
 
 #include <chrono>
 #include <expected>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <optional>
@@ -230,6 +231,39 @@ struct UnfinishedRelocation {
     std::string record;                         // the record as stored (JSON), for judging which process runs
                                                 // its attempt (decision 0024)
 };
+
+// Decision 0059: a recorded revision as a witness names it.
+struct RecordedManifestRef {
+    Uuid archive_uuid;
+    std::uint32_t revision = 0;
+    std::string header_blake3;
+    std::string body_blake3;
+    bool operator==(const RecordedManifestRef&) const = default;
+};
+
+// Decision 0059: what a witness records of the repository's records, as far
+// as its first `runs` verifications and first `evidence` media evidence
+// (ArchiveStore::records_digest): `last_row_hash` is the row_hash of the last
+// of those verifications ("" where there is none), `items_blake3` hashes
+// their items, `records_blake3` every record (archives, revisions, those
+// verifications and items, that evidence, settings other than those of
+// unfinished operations and of the backup, keys and checkpoints); SMART
+// reads, observations of devices, are left out (decision 0060).
+struct RecordsDigest {
+    std::uint64_t runs = 0;
+    std::uint64_t evidence = 0;
+    std::string last_row_hash;
+    std::string items_blake3;
+    std::string records_blake3;
+    std::vector<RecordedManifestRef> manifests;  // every recorded revision, by archive_uuid and revision
+};
+
+// The settings of unfinished operations (decisions 0022, 0026): a
+// registration's plan, a verification's resume record, a relocation's record.
+inline constexpr std::string_view unfinished_setting_prefixes[] = {"registration:", "run:", "relocation:"};
+// The settings that a backup and an update keep of themselves (decisions 0059,
+// 0060), outside what a witness records.
+inline constexpr std::string_view backup_setting_prefix = "backup:";
 
 // Files (and streams) and their bytes, counted from a run's checkpoints.
 struct CheckpointCount {
@@ -525,6 +559,29 @@ public:
     // transaction and gives each its id; smart_reads lists them oldest first.
     std::expected<void, IoError> record_smart_reads(std::vector<SmartRead>& reads);
     std::expected<std::vector<SmartRead>, IoError> smart_reads();
+
+    // Decision 0059: the digest of the repository's records as a witness
+    // records it, as far as its first `runs` verifications and first
+    // `evidence` media evidence (in the order recorded), or all of them.
+    std::expected<RecordsDigest, IoError> records_digest(
+        std::optional<std::uint64_t> runs = std::nullopt, std::optional<std::uint64_t> evidence = std::nullopt);
+    // Whether SQLite finds the database whole (PRAGMA integrity_check).
+    std::expected<bool, IoError> intact();
+    // A copy of the database as of one moment, in `journal_mode` where given
+    // (SqliteDatabase::copy_to).
+    std::expected<void, IoError> copy_database_to(
+        const std::filesystem::path& destination, std::string_view journal_mode = {}) const;
+    // Decision 0060: records after the verifications of this repository the
+    // verifications `run_ids` of the database at `other` (another copy of
+    // this repository), in their order, linking the chain anew (R-90), with
+    // their items, and the media evidence of `other` after its first
+    // `evidence_after` rows, in their order; in one write transaction. Gives
+    // the runs as recorded here.
+    std::expected<std::vector<VerifyRunRecord>, IoError> append_runs_from(const std::filesystem::path& other,
+        const std::vector<std::string>& run_ids, std::uint64_t evidence_after, const std::string& repository_uuid);
+    // Decision 0060: whether an operation is unfinished, and which (the keys
+    // of their settings).
+    std::expected<std::vector<std::string>, IoError> unfinished_operation_keys();
 
 private:
     explicit ArchiveStore(repository_detail::SqliteDatabase database);
