@@ -70,11 +70,14 @@ GtkWidget* archive_list_row(const app::Text& text, const ArchiveRow& shown, GuiS
     GtkWidget* line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     // A long label (register --label) is cut short rather than widen the
     // list past its pane and push the result out of view; its tooltip has it
-    // whole.
+    // whole. Up to 12 characters it is never cut: the volume's name gives way
+    // first, also beside a long result ("Registered, not verified yet").
     GtkWidget* label = gtk_label_new(shown.label.c_str());
     gtk_widget_add_css_class(label, "heading");
     gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
     gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+    gtk_label_set_width_chars(GTK_LABEL(label),
+        static_cast<int>(std::min<std::size_t>(g_utf8_strlen(shown.label.c_str(), -1), 12)));
     gtk_widget_set_tooltip_text(label, shown.label.c_str());
     gtk_box_append(GTK_BOX(line), label);
     GtkWidget* volume = gtk_label_new(shown.volume_label.c_str());

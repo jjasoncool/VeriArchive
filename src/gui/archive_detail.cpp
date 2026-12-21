@@ -772,15 +772,20 @@ void show_details_attached(GuiState& state)
         pango_attr_list_insert(no_hyphens, pango_attr_insert_hyphens_new(FALSE));
         gtk_label_set_attributes(GTK_LABEL(page.attached_words), no_hyphens);
         pango_attr_list_unref(no_hyphens);
-        gtk_widget_set_hexpand(page.attached_words, TRUE);
-        gtk_box_append(GTK_BOX(notice), page.attached_words);
+        // The words above the buttons, not beside them: two buttons beside
+        // the words would leave them a column a few letters wide.
+        GtkWidget* column = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+        gtk_widget_set_hexpand(column, TRUE);
+        gtk_box_append(GTK_BOX(column), page.attached_words);
+        GtkWidget* buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        gtk_widget_set_halign(buttons, GTK_ALIGN_START);
         // Behind another enclosure (decision 0047): FULL verify, which asks
         // first whether it is the same device.
         if (shown.confirm_first) {
             GtkWidget* confirm = row_button(state, text("Confirm and FULL verify..."), *state.archive_selected,
                 [](GuiState& state, const Uuid& archive) { verify_archive(state, archive, VerifyChoice::Full); });
             gtk_widget_set_sensitive(confirm, !page.verify_busy);
-            gtk_box_append(GTK_BOX(notice), confirm);
+            gtk_box_append(GTK_BOX(buttons), confirm);
         }
         // MIGRATED: the relocation dialog, the new root the read found
         // chosen (decision 0046).
@@ -789,8 +794,15 @@ void show_details_attached(GuiState& state)
                 [root = *shown.relocate_root](GuiState& state, const Uuid& archive) {
                     open_relocation(state, archive, root);
                 });
-            gtk_box_append(GTK_BOX(notice), relocate);
+            gtk_box_append(GTK_BOX(buttons), relocate);
         }
+        if (gtk_widget_get_first_child(buttons)) {
+            gtk_box_append(GTK_BOX(column), buttons);
+        } else {
+            g_object_ref_sink(buttons);
+            g_object_unref(buttons);
+        }
+        gtk_box_append(GTK_BOX(notice), column);
         gtk_box_append(GTK_BOX(page.attached_notice), notice);
     }
     gtk_widget_set_visible(page.attached_notice, shown.notice.has_value());
