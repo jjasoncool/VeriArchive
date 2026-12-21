@@ -179,6 +179,7 @@ veriarchive-cli history <uuid>
 veriarchive-cli repo verify-history             # check the history hash chain, and the witnesses
 veriarchive-cli repo backup --to \\nas\backup     # back up the repository (later: repo backup)
 veriarchive-cli repo update                     # take what another computer backed up
+veriarchive-cli repo update --from \\nas\backup   # after repo init: take another computer's repository
 veriarchive-cli report <run_id> --out run.html  # the verification report of one run, as HTML
 veriarchive-cli export-sha256sums <uuid> --out sums.txt   # sha256sum -c, run in the archive's root
 ```
@@ -186,7 +187,7 @@ veriarchive-cli export-sha256sums <uuid> --out sums.txt   # sha256sum -c, run in
 More: `register --new-revision | --force-new-archive | --copy-of UUID | --write-media-copy |
 --resume`, `verify --full ... --resume RUN_ID`,
 `archive show | retire | relocate [--resume] | abandon-registration | abandon-relocation`, `export`, `import`,
-`repo rebuild-index`, `repo backup [--replace] [--copy-witnesses]`, `repo update [--newer-revision] [--take-backup]`.
+`repo rebuild-index`, `repo backup [--replace] [--copy-witnesses]`, `repo update [--from FOLDER] [--newer-revision] [--take-backup]`.
 Every command accepts `--json`. Exit codes: 0 passed, 2 passed with warnings, 3 failed, 4
 incomplete, 10 usage, 11 repository, 12 needs an operator decision.
 
@@ -234,8 +235,12 @@ policy). The program opens it as it starts (decision 0057) and checks the witnes
 ### Two computers
 
 Two computers can take turns with one repository through one backup folder, such as a share on a
-NAS (decision 0060). Set up the second computer from a backup: copy the backup's `data` into the
-second program's `bin`, and choose the same backup folder there. Then, on each computer, update
+NAS (decision 0060). Set up the second computer from a backup, as `git init` and `git pull` do:
+start the second program, press **Initialise repository**, choose the same backup folder in
+Settings and press **Update from backup** (`repo init`, then `repo update --from FOLDER`); a
+repository that records nothing yet takes the backup whole. Compare the **records check code** it
+shows with the one Settings shows on the first computer (decision 0061). Or copy the backup's
+`data` into the second program's `bin` by hand and choose the same backup folder there. Then, on each computer, update
 from the backup before you work (Settings: **Update from backup**, or `repo update`) and back up
 when you are done.
 

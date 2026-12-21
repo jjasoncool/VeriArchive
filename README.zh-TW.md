@@ -155,6 +155,7 @@ veriarchive-cli history <uuid>
 veriarchive-cli repo verify-history             # 檢查歷程雜湊鏈和見證點
 veriarchive-cli repo backup --to \\nas\backup     # 備份儲存庫（之後只要 repo backup）
 veriarchive-cli repo update                     # 取用另一台電腦的備份
+veriarchive-cli repo update --from \\nas\backup   # repo init 之後：取得另一台電腦的儲存庫
 veriarchive-cli report <run_id> --out run.html  # 一次執行的驗證報告（HTML）
 veriarchive-cli export-sha256sums <uuid> --out sums.txt   # 供 sha256sum -c 使用，在封存的根目錄執行
 ```
@@ -162,7 +163,7 @@ veriarchive-cli export-sha256sums <uuid> --out sums.txt   # 供 sha256sum -c 使
 其他：`register --new-revision | --force-new-archive | --copy-of UUID | --write-media-copy |
 --resume`、`verify --full ... --resume RUN_ID`、
 `archive show | retire | relocate [--resume] | abandon-registration | abandon-relocation`、`export`、`import`、
-`repo rebuild-index`、`repo backup [--replace] [--copy-witnesses]`、`repo update [--newer-revision] [--take-backup]`。
+`repo rebuild-index`、`repo backup [--replace] [--copy-witnesses]`、`repo update [--from FOLDER] [--newer-revision] [--take-backup]`。
 每個命令都接受 `--json`。結束代碼：0 通過、2 通過但有警告、3 失敗、4 未完成、10 用法錯誤、11 儲存庫問題、
 12 需要操作者決定。
 
@@ -199,7 +200,10 @@ veriarchive-cli export-sha256sums <uuid> --out sums.txt   # 供 sha256sum -c 使
 ### 兩台電腦
 
 兩台電腦可以透過同一個備份資料夾（例如 NAS 上的共用資料夾）輪流使用同一個儲存庫（決策 0060）。第二台電腦從
-備份建立：把備份的 `data` 複製到第二台程式的 `bin` 裡，並在那裡選擇同一個備份資料夾。之後在每台電腦上，
+備份建立，就像 `git init` 再 `git pull`：啟動第二台的程式，按「**初始化儲存庫**」，在「設定」頁選擇同一個備份資料夾，
+再按「**從備份更新**」（`repo init`，接著 `repo update --from FOLDER`）；還沒有任何紀錄的儲存庫會取得整份備份。
+請把它顯示的**紀錄核對碼**和第一台電腦「設定」頁顯示的比對（決策 0061）；
+也可以手動把備份的 `data` 複製到第二台程式的 `bin` 裡，並在那裡選擇同一個備份資料夾。之後在每台電腦上，
 工作前先從備份更新（「設定」頁的「**從備份更新**」，或 `repo update`），做完再備份。
 
 - 更新只會加入另一台電腦記錄的內容；這台電腦已有的紀錄不會被改動或刪除。被取代的儲存庫會保留在旁邊

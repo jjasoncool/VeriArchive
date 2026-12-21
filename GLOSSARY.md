@@ -166,8 +166,12 @@ A small file that a repository backup leaves in the backup folder and VeriArchiv
 _Avoid_: fingerprint (a file's hashes, and §B14's whole-disk hash), checkpoint (a resume's saved progress, and R-76's signed history checkpoints), anchor
 
 **Update from backup**:
-Taking into the repository what its backup in the backup folder recorded since they were last the same, forward only: nothing the repository holds is changed, a new revision comes in only where named, and verifications made here since are joined after the backup's (decision 0060). In the interface: 從備份更新.
-_Avoid_: restore (a restore puts a backup in place by hand), sync, merge (two histories are never merged)
+Taking into the repository what its backup in the backup folder recorded since they were last the same, forward only: nothing the repository holds is changed, a new revision comes in only where named, and verifications made here since are joined after the backup's (decision 0060). A repository that records nothing yet takes the one backup in the folder whole, as `git pull` into a repository just made (decision 0061). In the interface: 從備份更新.
+_Avoid_: restore (a restore puts a backup in place by hand), sync, merge (two histories are never merged), clone (a sector-by-sector copy of a device)
+
+**Records check code**:
+The first 16 hexadecimal digits of the BLAKE3 over a repository's records (a witness's `records_blake3`), in four groups of four, which Settings and `repo info` show: two computers that show the same code hold the same records (decision 0061). In the interface: 紀錄核對碼.
+_Avoid_: fingerprint (a file's hashes, and §B14's whole-disk hash), checksum, hash (said of files)
 
 **Verification report**:
 A file that says what one verification run found, as its result page says it, with the archive's runs and the state of the history chain when it was made. Only a run that reached a result has one. It says what the repository recorded when it was made and is not signed: the repository stays the record. In the interface: 驗證報告.

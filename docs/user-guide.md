@@ -121,7 +121,7 @@ In the GUI, the Settings page has the row "Language / 語言" under Interface (E
 
 The **repository** holds every manifest (baseline) and the verification history.
 
-The first time you open the program, it shows the Settings page with "No repository is open." and the button **Initialise repository**. Press it, and VeriArchive creates the repository in the program folder. If `bin\data` already holds a repository (moved there from an older version's folder, for example), the program opens it at once instead: there is no button, and this page says so once. Once it is created, the page shows, in groups:
+The first time you open the program, it shows the Settings page with "No repository is open." and the button **Initialise repository**. Press it, and VeriArchive creates the repository in the program folder. To use the repository that another computer backs up, initialise one all the same, then choose the backup folder and press **Update from backup** (see "Two computers"). If `bin\data` already holds a repository (moved there from an older version's folder, for example), the program opens it at once instead: there is no button, and this page says so once. Once it is created, the page shows, in groups:
 
 | Group | Item | Meaning |
 |---|---|---|
@@ -133,7 +133,8 @@ The first time you open the program, it shows the Settings page with "No reposit
 | Backup | Backup folder | where the repository is backed up, with **Choose...** (see "Backing up the repository") |
 | | Last backup | when the repository was last backed up, and how many verifications since |
 | | where it stands | against its backup: up to date, newer, older, or both changed; and every witness the repository does not hold |
-| | Update from backup, Back up now | take what another computer backed up; back up now |
+| | Records check code | 16 characters that are the same on two computers holding the same records (see "Two computers") |
+| | Update from backup, Back up now | take what another computer backed up, offered whenever the backup folder holds a backup of this repository (where it is not, its row says why); back up now |
 | Interface | Language / 語言 | see "Interface language" |
 | Verification policy | Overdue after | after how many days without a FULL verify, or without any verification, an archive is marked OVERDUE |
 | | Strict metadata | when on, a different modification time or attributes also fail a verification |
@@ -145,7 +146,7 @@ A warning, such as that the program runs elevated, shows in the Repository group
 
 > **Back up the repository** with the Backup group (see "Backing up the repository"). Losing it loses all verification history.
 
-CLI: `veriarchive-cli repo init`
+CLI: `veriarchive-cli repo init` (then `veriarchive-cli repo update --from \\nas\backup` to take another computer's backup, see "Two computers")
 
 By default the repository is created in `data` next to the program, or in `VeriArchive` in your home folder when the program folder is not writable. Its location is remembered in the config file and used from then on. To choose it yourself: `veriarchive-cli --repository D:\VeriArchiveRepo repo init`.
 
@@ -730,12 +731,12 @@ veriarchive-cli archive retire <uuid>                      # --confirm where its
 
 ## Backing up the repository
 
-The repository holds the only copy of the verification history: losing it loses every record of what was verified and when. VeriArchive backs it up itself (decision 0059). In Settings, the **Backup** group shows the backup folder with **Choose...**, when the repository was last backed up, and where it stands against its backup; **Back up now** makes a backup, as a job that Stop can stop, and the window stays open. On the command line:
+The repository holds the only copy of the verification history: losing it loses every record of what was verified and when. VeriArchive backs it up itself (decision 0059). In Settings, the **Backup** group shows the backup folder with **Choose...**, when the repository was last backed up, its records check code, and where it stands against its backup; **Back up now** makes a backup, as a job that Stop can stop, and the window stays open. On the command line:
 
 ```text
 veriarchive-cli repo backup --to \\nas\backup   # the first backup names the folder, which is remembered
 veriarchive-cli repo backup                      # later backups
-veriarchive-cli repo info                        # the backup folder and the last backup
+veriarchive-cli repo info                        # the backup folder, the last backup, the records check code
 veriarchive-cli repo verify-history              # the history chain, and the witnesses
 ```
 
@@ -773,14 +774,14 @@ Settings shows "Last backup: <date>; N verifications since", or "Never backed up
 
 ### Restoring
 
-Close the window. Put the repository folder aside (rename `bin\data`), and copy the backup's `data` folder into the program's `bin` as `data`; where you changed the verification policy, copy the backup's `config.json` into `bin` too. The program opens the repository as it starts (decision 0057, see "After updating VeriArchive"), and checks the witnesses. Verifications recorded after the backup are not in it: verify those archives again.
+Close the window. Put the repository folder aside (rename `bin\data`), and copy the backup's `data` folder into the program's `bin` as `data`; where you changed the verification policy, copy the backup's `config.json` into `bin` too. The program opens the repository as it starts (decision 0057, see "After updating VeriArchive"), and checks the witnesses. Or, once the repository folder is put aside, start the program, press **Initialise repository**, choose the backup folder and press **Update from backup** (`veriarchive-cli repo init`, then `veriarchive-cli repo update --from \\nas\backup`), which checks what it takes (see "Two computers"). Verifications recorded after the backup are not in it: verify those archives again.
 
 ### Two computers
 
 Two computers can take turns with one repository through one backup folder, such as a share on a NAS (decision 0060).
 
 1. On the first computer, choose the backup folder and back up.
-2. Set up the second computer from that backup: unzip VeriArchive, copy the backup's `data` folder into its `bin`, start it, and choose the same backup folder in Settings.
+2. Set up the second computer from that backup, as `git init` and `git pull` set up a clone: unzip VeriArchive and start it, press **Initialise repository**, choose the same backup folder in Settings (**Choose...**), and press **Update from backup** (`veriarchive-cli repo init`, then `veriarchive-cli repo update --from \\nas\backup`). A repository that records nothing yet takes the one backup in the folder whole: the question lists its archives and verifications with the backup's **records check code**; compare it with the code that Settings shows on the first computer. The repository is copied, checked (every manifest against its record, its database, its history chain), and put in place, and from then on it is the same repository as the first computer's. Or copy the backup's `data` folder into its `bin` by hand, start it, and choose the same backup folder in Settings.
 3. Then, on each computer: update from the backup before you work (**Update from backup** in Settings or in Archives' banner; `veriarchive-cli repo update`), and back up when you are done.
 
 Settings says where this computer's repository stands against the backup:
@@ -793,6 +794,8 @@ Settings says where this computer's repository stands against the backup:
 | The backup is newer, and this repository recorded N verifications since | this computer verified before it was updated | update: its verifications are joined after the backup's |
 | Both this repository and the backup recorded something since they were last the same | both computers registered, relocated or retired something, or one did while the other verified | choose: take the backup, or replace it with this repository |
 
+**Update from backup** can be pressed whenever the backup folder holds a backup of this repository, as `git pull` can be run at any time: where there is nothing to take, it says so. It says at once that it reads the backup folder, and its job shows how much of the repository is copied and which check runs. A repository that records nothing is not backed up: Back up now would put a second repository's backup beside the one to take. Where it cannot be pressed, its row says why: no backup folder is chosen, the folder cannot be read now, it holds no backup of this repository yet, or the backup there is of another repository.
+
 An update only adds what the other computer recorded: nothing that this computer holds is changed or removed. Before it updates, it lists what comes in: each verification (its archive, computer, time and result), archives added or retired, and each new revision with what it changes against the revision this computer has. **A new revision is a new baseline**: one written into the backup folder to hide a change would make a changed disk pass, so it comes in only where you take it explicitly (**Update and take the new revisions**; `repo update --newer-revision`). The repository that an update replaces is kept beside it, as `data.before-update-<time>`; only the latest such copy is kept. The SMART reads made on this computer since the backup are replaced by the backup's.
 
 Where this computer only verified before it was updated, the update takes the backup and records this computer's verifications after it, linking the history chain anew, as `git rebase` moves commits that were never pushed. Their verification reports, where you saved any, name their earlier hash in the chain: the update lists those runs, to save their reports again.
@@ -801,7 +804,7 @@ Where both computers changed more than verifications, nothing is merged: two his
 
 While the backup is newer, the window asks before it registers, verifies or relocates: **Update from backup**, **Continue anyway** (which makes the two differ), or **Cancel**. The command line does not read the backup folder on every command: run `repo update` before you work. An update, as a backup, waits until no operation is unfinished.
 
-Only you should be able to write the backup folder: whoever can write it can add verifications that were never made, though a new revision comes in only where you take it.
+Only you should be able to write the backup folder: whoever can write it can add verifications that were never made, though a new revision comes in only where you take it. A repository that records nothing takes every baseline from it, with nothing of its own to compare: the update refuses a copy whose database or history chain is not sound and a manifest that does not hold its recorded bytes, but the witnesses lie in the same folder. The records check code tells the rest: the same code on the computer that made the backup and on the one that took it means the same records (decision 0061).
 
 ## Export and import
 

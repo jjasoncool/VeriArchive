@@ -50,3 +50,4 @@ Rejected alternatives:
 - Where a computer stands is told by the witnesses' `records_blake3` and the repository's base (the setting `backup:base`: what it held when it was last backed up or updated), as git keeps the commit a branch last pushed or pulled; a repository copied by hand, without a base, stands on the witness that it equals.
 - Tried on 2026-12-18 with sample data (decision 0059's trial).
 - Built with decision 0059 and numbered 1.3.7.
+- Amended by decision 0061: the second computer may be set up by Initialise repository (`repo init`) and Update from backup (`repo update --from FOLDER`), a repository that records nothing taking the one backup in the folder whole, as well as by copying it by hand; every repository shows its records check code; Update from backup is offered wherever the backup folder holds a backup of the repository, saying where there is nothing to take, and its row says why where it is not offered.
